@@ -1,0 +1,65 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+build/
+develop-eggs/
+dist/
+downloads/
+eggs/
+.eggs/
+lib/
+lib64/
+parts/
+sdist/
+var/
+wheels/
+*.egg-info/
+.installed.cfg
+*.egg
+.venv/
+venv/
+ENV/
+
+# Go
+gateway/gateway
+*.exe
+*.exe~
+*.dll
+*.so
+*.dylib
+*.test
+*.out
+
+# Model cache
+.cache/
+hf_cache/
+
+# OS and IDE
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
+
+# Environment files
+.env
+!.env.example
+
+# Dataset
+Vehicles
+
+# Benchmark outputs (preserve directories with .gitkeep)
+results/raw/rest/*
+!results/raw/rest/.gitkeep
+results/raw/grpc/*
+!results/raw/grpc/.gitkeep
+results/processed/*
+!results/processed/.gitkeep
+results/network/*
+!results/network/.gitkeep
+results/resources/*
+!results/resources/.gitkeep
+results/charts/*
+!results/charts/.gitkeep

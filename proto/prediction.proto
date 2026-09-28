@@ -1,0 +1,43 @@
+syntax = "proto3";
+
+package prediction;
+
+option go_package = "gateway/proto/prediction";
+
+// Single image payload containing original filename and raw binary content.
+message ImagePayload {
+    string filename = 1;
+    bytes content = 2;
+}
+
+// Request containing a batch of images for classification.
+message PredictionRequest {
+    repeated ImagePayload images = 1;
+}
+
+// Prediction result for an individual image.
+message Prediction {
+    int32 index = 1;
+    int32 class_id = 2;
+    string label = 3;
+}
+
+// Diagnostic timing measurements (in milliseconds) recorded by AI service.
+message DiagnosticTiming {
+    double preprocessing_ms = 1;
+    double inference_ms = 2;
+    double total_ms = 3;
+}
+
+// Response returned by the AI service and forwarded by the Gateway.
+message PredictionResponse {
+    repeated Prediction predictions = 1;
+    int32 images_received = 2;
+    int64 bytes_received = 3;
+    DiagnosticTiming timing = 4;
+}
+
+// Prediction service definition implemented by both AI Service and Gateway.
+service PredictionService {
+    rpc Predict (PredictionRequest) returns (PredictionResponse);
+}
