@@ -13,7 +13,7 @@ import argparse
 import csv
 import concurrent.futures
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 # Setup proto imports
 project_root = Path(__file__).resolve().parent.parent.parent
@@ -49,7 +49,7 @@ def execute_rest_request(target_url: str, cached_items: list, total_bytes: int):
     files = [("images", (fname, data, "image/jpeg")) for fname, data in cached_items]
     start_time = time.perf_counter()
     try:
-        resp = requests.post(target_url, files=files, timeout=120)
+        resp = requests.post(target_url, files=files, timeout=180)
         roundtrip_ms = (time.perf_counter() - start_time) * 1000
         
         status = "OK" if resp.status_code == 200 else f"HTTP_{resp.status_code}"
@@ -93,7 +93,7 @@ def execute_grpc_request(stub: prediction_pb2_grpc.PredictionServiceStub, cached
     
     start_time = time.perf_counter()
     try:
-        resp = stub.Predict(req, timeout=120)
+        resp = stub.Predict(req, timeout=180)
         roundtrip_ms = (time.perf_counter() - start_time) * 1000
         timing = resp.timing if resp.HasField("timing") else None
         
@@ -187,7 +187,7 @@ def main():
         grpc_stub = prediction_pb2_grpc.PredictionServiceStub(grpc_channel)
 
     def worker_task(req_id):
-        worker_ts = datetime.utcnow().isoformat()
+        worker_ts = datetime.now(timezone.utc).isoformat()
         if args.protocol == "rest":
             res = execute_rest_request(args.url, cached_items, total_bytes)
         else:

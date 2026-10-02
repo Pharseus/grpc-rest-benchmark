@@ -878,8 +878,9 @@ Payloads:
 Concurrency levels:
 
 - 10
-- 50
-- 100 virtual users / threads
+- 25
+- 50 virtual users / threads
+(Calibrated for physical testbed hardware stability and memory constraints)
 
 Base matrix:
 

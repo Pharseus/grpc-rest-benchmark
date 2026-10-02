@@ -114,12 +114,17 @@ def main():
         pass
     finally:
         print("\n[Network Capture] Stopping capture cleanly in WSL...")
-        # Send SIGINT to tshark inside WSL so it flushes pcap cleanly
-        subprocess.run(["wsl", "pkill", "-INT", "tshark"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        try:
+            subprocess.run(["wsl", "pkill", "-INT", "tshark"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+        except Exception:
+            pass
         try:
             proc.wait(timeout=5)
         except Exception:
-            proc.kill()
+            try:
+                proc.kill()
+            except Exception:
+                pass
         time.sleep(1)
         summary_csv = network_dir / f"{args.output}_summary.csv"
         analyze_pcap(pcap_path_wsl, summary_csv)

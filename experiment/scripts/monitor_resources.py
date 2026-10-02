@@ -13,7 +13,7 @@ import subprocess
 import csv
 import signal
 from pathlib import Path
-from datetime import datetime
+from datetime import datetime, timezone
 
 stop_requested = False
 
@@ -36,7 +36,7 @@ def get_docker_stats(containers):
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         lines = res.stdout.strip().splitlines()
         rows = []
-        now_ts = datetime.utcnow().isoformat()
+        now_ts = datetime.now(timezone.utc).isoformat()
         
         for line in lines:
             parts = [p.strip() for p in line.split(",")]

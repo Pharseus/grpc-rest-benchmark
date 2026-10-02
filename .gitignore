@@ -63,3 +63,4 @@ results/resources/*
 !results/resources/.gitkeep
 results/charts/*
 !results/charts/.gitkeep
+*.flag
