@@ -2,15 +2,15 @@
 generate_manifests.py
 
 Generates deterministic manifests from inventory.csv for experimental payloads:
-- small.csv:  10 images  (~1.5 MB)
-- medium.csv: 50 images  (~7.5 MB)
-- large.csv:  100 images (~15.0 MB)
+- small.csv:  7 images   (~1.0 MB)
+- medium.csv: 33 images  (~5.0 MB)
+- large.csv:  67 images  (~10.0 MB)
 
 Selection strategy:
 - Fixed random seed (SEED = 42) ensures 100% reproducibility.
 - Samples across vehicle categories.
 - Filters out corrupted or zero-byte files if any.
-- Target average image size is approximately 150 KB (1.5 MB / 10).
+- Target average image size is approximately 150 KB.
 """
 
 import csv
@@ -19,9 +19,9 @@ from pathlib import Path
 
 SEED = 42
 TARGETS = {
-    "small": {"count": 10, "target_bytes": 1.5 * 1024 * 1024},
-    "medium": {"count": 50, "target_bytes": 7.5 * 1024 * 1024},
-    "large": {"count": 100, "target_bytes": 15.0 * 1024 * 1024},
+    "small": {"count": 7, "target_bytes": 1.0 * 1024 * 1024},
+    "medium": {"count": 33, "target_bytes": 5.0 * 1024 * 1024},
+    "large": {"count": 67, "target_bytes": 10.0 * 1024 * 1024},
 }
 
 def load_inventory(inventory_csv: Path):
