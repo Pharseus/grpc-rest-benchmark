@@ -159,14 +159,19 @@ def main():
         "network_mb", "network_frames"
     ]
 
+    summary_data = {}
     completed_conditions = set()
     if summary_csv.exists() and args.resume:
         with open(summary_csv, mode="r", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             for row in reader:
-                completed_conditions.add(row["condition_id"])
-
-    if not summary_csv.exists():
+                cid = row.get("condition_id")
+                if cid:
+                    summary_data[cid] = row
+                    if float(row.get("success_rate", 0)) > 0:
+                        completed_conditions.add(cid)
+    else:
+        # Fresh benchmark run - initialize clean summary file
         with open(summary_csv, mode="w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writeheader()
@@ -302,10 +307,13 @@ def main():
             "network_frames": net_stats.get("network_frames", 0)
         }
 
-        # Append to summary CSV
-        with open(summary_csv, mode="a", newline="", encoding="utf-8") as f:
+        # Update in-memory summary dictionary and write deduplicated CSV
+        summary_data[cond_id] = row
+        with open(summary_csv, mode="w", newline="", encoding="utf-8") as f:
             writer = csv.DictWriter(f, fieldnames=fieldnames)
-            writer.writerow(row)
+            writer.writeheader()
+            for r in summary_data.values():
+                writer.writerow(r)
 
         print(f"  Condition {cond_id} Completed -> Latency Mean: {row['mean_latency_ms']} ms | Throughput: {throughput} req/s | CPU: {row['peak_cpu_percent']}%")
 
