@@ -48,7 +48,7 @@ Thumbs.db
 !.env.example
 
 # Dataset
-Vehicles
+# Vehicles
 
 # Benchmark outputs (preserve directories with .gitkeep)
 results/raw/rest/*
