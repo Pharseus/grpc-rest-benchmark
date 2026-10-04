@@ -1,7 +1,8 @@
 """
 capture_network.py
 
-Captures packet traffic on the Docker network bridge interface using TShark (Wireshark CLI).
+Captures packet traffic on the Docker network bridge interface (or loopback in Colab)
+using TShark (Wireshark CLI).
 Outputs .pcap files and traffic summary statistics into results/network/.
 """
 
@@ -13,37 +14,45 @@ import signal
 import re
 from pathlib import Path
 
+IS_WINDOWS = sys.platform == "win32"
+
 def find_docker_bridge(network_name: str = "project_ai-network") -> str:
     """
-    Finds the Linux bridge network interface corresponding to the Docker network name.
+    Finds the Linux bridge network interface corresponding to the Docker network name,
+    or falls back to loopback interface if running natively (e.g. Google Colab).
     """
-    cmd = ["wsl", "docker", "network", "inspect", network_name, "--format", "{{.Id}}"]
+    if IS_WINDOWS:
+        cmd = ["wsl", "docker", "network", "inspect", network_name, "--format", "{{.Id}}"]
+    else:
+        cmd = ["docker", "network", "inspect", network_name, "--format", "{{.Id}}"]
+        
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         net_id = res.stdout.strip()
         if net_id:
-            bridge_name = f"br-{net_id[:12]}"
-            return bridge_name
+            return f"br-{net_id[:12]}"
     except Exception:
         pass
-    return "any"
+    return "any" if IS_WINDOWS else "lo"
 
-def analyze_pcap(pcap_path_wsl: str, summary_csv_path: Path):
+def analyze_pcap(pcap_path: str, summary_csv_path: Path):
     """
     Analyzes captured pcap file using tshark summary commands.
     """
-    cmd = ["wsl", "tshark", "-r", pcap_path_wsl, "-q", "-z", "io,stat,0"]
+    if IS_WINDOWS:
+        cmd = ["wsl", "tshark", "-r", pcap_path, "-q", "-z", "io,stat,0"]
+    else:
+        cmd = ["tshark", "-r", pcap_path, "-q", "-z", "io,stat,0"]
+
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
         lines = res.stdout.strip().splitlines()
         
-        # Parse io,stat table
         total_frames = 0
         total_bytes = 0
         duration_sec = 0.0
         
         for line in lines:
-            # Pattern matching interval line: e.g. "0.000 <> 12.345   150   1234567"
             m = re.search(r"(\d+\.\d+)\s*<>\s*(\d+\.\d+)\s*\|\s*(\d+)\s*\|\s*(\d+)", line)
             if m:
                 duration_sec = float(m.group(2))
@@ -88,14 +97,19 @@ def main():
     pcap_filename = f"{args.output}.pcap"
     pcap_path_win = network_dir / pcap_filename
     
-    # Path relative to workspace for WSL
-    wsl_root = "/mnt/d/a_kuliah/SEMESTER 7/project"
-    pcap_path_wsl = f"{wsl_root}/results/network/{pcap_filename}"
+    if IS_WINDOWS:
+        wsl_root = "/mnt/d/a_kuliah/SEMESTER 7/project"
+        pcap_target = f"{wsl_root}/results/network/{pcap_filename}"
+        cmd = ["wsl", "tshark", "-i", bridge_iface, "-w", pcap_target]
+    else:
+        pcap_target = str(network_dir / pcap_filename)
+        cmd = ["tshark", "-i", bridge_iface, "-w", pcap_target]
+        if bridge_iface == "lo":
+            cmd += ["-f", "tcp port 8001 or tcp port 50051"]
 
     print(f"[Network Capture] Interface: {bridge_iface}")
-    print(f"[Network Capture] Output: {pcap_path_win}")
+    print(f"[Network Capture] Output: {pcap_target}")
 
-    cmd = ["wsl", "tshark", "-i", bridge_iface, "-w", pcap_path_wsl]
     if args.duration > 0:
         cmd += ["-a", f"duration:{args.duration}"]
 
@@ -113,9 +127,12 @@ def main():
     except KeyboardInterrupt:
         pass
     finally:
-        print("\n[Network Capture] Stopping capture cleanly in WSL...")
+        print("\n[Network Capture] Stopping capture cleanly...")
         try:
-            subprocess.run(["wsl", "pkill", "-INT", "tshark"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            if IS_WINDOWS:
+                subprocess.run(["wsl", "pkill", "-INT", "tshark"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
+            else:
+                subprocess.run(["pkill", "-INT", "tshark"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, timeout=5)
         except Exception:
             pass
         try:
@@ -127,7 +144,7 @@ def main():
                 pass
         time.sleep(1)
         summary_csv = network_dir / f"{args.output}_summary.csv"
-        analyze_pcap(pcap_path_wsl, summary_csv)
+        analyze_pcap(pcap_target, summary_csv)
 
 if __name__ == "__main__":
     main()

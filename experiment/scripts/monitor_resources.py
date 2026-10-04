@@ -7,6 +7,7 @@ Outputs timestamped metrics into a CSV file in results/resources/.
 """
 
 import sys
+import os
 import time
 import argparse
 import subprocess
@@ -14,6 +15,11 @@ import csv
 import signal
 from pathlib import Path
 from datetime import datetime, timezone
+
+try:
+    import psutil
+except ImportError:
+    psutil = None
 
 stop_requested = False
 
@@ -24,20 +30,14 @@ def handle_sig(sig, frame):
 signal.signal(signal.SIGINT, handle_sig)
 signal.signal(signal.SIGTERM, handle_sig)
 
-def get_docker_stats(containers):
-    """
-    Queries docker stats for specified containers using docker in WSL.
-    Returns list of dicts with metrics.
-    """
+def get_docker_stats_wsl(containers):
     format_str = "{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.MemPerc}},{{.NetIO}},{{.BlockIO}}"
     cmd = ["wsl", "docker", "stats", "--no-stream", f"--format={format_str}"] + containers
-    
     try:
         res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
         lines = res.stdout.strip().splitlines()
         rows = []
         now_ts = datetime.now(timezone.utc).isoformat()
-        
         for line in lines:
             parts = [p.strip() for p in line.split(",")]
             if len(parts) >= 6:
@@ -51,8 +51,93 @@ def get_docker_stats(containers):
                     "block_io": parts[5].strip()
                 })
         return rows
-    except Exception as e:
+    except Exception:
         return []
+
+def get_docker_stats_linux(containers):
+    format_str = "{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.MemPerc}},{{.NetIO}},{{.BlockIO}}"
+    cmd = ["docker", "stats", "--no-stream", f"--format={format_str}"] + containers
+    try:
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
+        lines = res.stdout.strip().splitlines()
+        rows = []
+        now_ts = datetime.now(timezone.utc).isoformat()
+        for line in lines:
+            parts = [p.strip() for p in line.split(",")]
+            if len(parts) >= 6:
+                rows.append({
+                    "timestamp": now_ts,
+                    "container": parts[0],
+                    "cpu_percent": parts[1].replace("%", "").strip(),
+                    "mem_usage_raw": parts[2].strip(),
+                    "mem_percent": parts[3].replace("%", "").strip(),
+                    "net_io": parts[4].strip(),
+                    "block_io": parts[5].strip()
+                })
+        return rows
+    except Exception:
+        return []
+
+def get_process_stats_psutil(process_names):
+    """
+    Fallback for non-Docker environments (e.g. Google Colab / Native Linux).
+    Finds processes matching keywords and measures their CPU% and RAM.
+    """
+    if not psutil:
+        return []
+
+    rows = []
+    now_ts = datetime.now(timezone.utc).isoformat()
+    
+    # Map containers to process search terms
+    # "gateway" -> name == 'gateway' or 'cmd/server'
+    # "ai-service" -> 'app.main' in cmdline or 'ai-service'
+    matched_procs = {}
+    for p in psutil.process_iter(['pid', 'name', 'cmdline']):
+        try:
+            cmd = " ".join(p.info['cmdline'] or [])
+            pname = p.info['name'] or ""
+            if "gateway" in process_names and ("gateway" in pname or "cmd/server" in cmd):
+                matched_procs["gateway"] = p
+            if "ai-service" in process_names and ("app.main" in cmd or "uvicorn" in cmd):
+                matched_procs["ai-service"] = p
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+
+    for name in process_names:
+        proc = matched_procs.get(name)
+        if proc:
+            try:
+                cpu = proc.cpu_percent(interval=None)
+                mem_bytes = proc.memory_info().rss
+                mem_mb = mem_bytes / (1024 * 1024)
+                mem_perc = proc.memory_percent()
+                rows.append({
+                    "timestamp": now_ts,
+                    "container": name,
+                    "cpu_percent": f"{cpu:.2f}",
+                    "mem_usage_raw": f"{mem_mb:.2f}MiB",
+                    "mem_percent": f"{mem_perc:.2f}",
+                    "net_io": "N/A",
+                    "block_io": "N/A"
+                })
+            except Exception:
+                pass
+    return rows
+
+def get_system_stats(containers):
+    # 1. Try Windows WSL Docker
+    if sys.platform == "win32":
+        stats = get_docker_stats_wsl(containers)
+        if stats:
+            return stats
+    # 2. Try Linux Docker
+    else:
+        stats = get_docker_stats_linux(containers)
+        if stats:
+            return stats
+    # 3. Fallback to process stats (Colab / Native Linux)
+    return get_process_stats_psutil(containers)
 
 def main():
     parser = argparse.ArgumentParser(description="Monitor Docker container resource utilization.")
@@ -87,7 +172,7 @@ def main():
             if stop_file_path and stop_file_path.exists():
                 break
 
-            stats = get_docker_stats(args.containers)
+            stats = get_system_stats(args.containers)
             for row in stats:
                 writer.writerow(row)
             f.flush()
