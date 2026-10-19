@@ -64,3 +64,17 @@ results/resources/*
 results/charts/*
 !results/charts/.gitkeep
 *.flag
+
+# k6 Generated Payloads & Results
+experiment/k6/payloads/*.json
+results/k6/raw/*
+!results/k6/raw/.gitkeep
+results/k6/processed/*
+!results/k6/processed/.gitkeep
+results/k6/charts/*
+!results/k6/charts/.gitkeep
+
+# Downloaded Colab Archives & Extracted Result Folders
+benchmark_results_colab*
+*.zip
+*.log

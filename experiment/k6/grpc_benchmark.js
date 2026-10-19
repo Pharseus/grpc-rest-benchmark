@@ -1,4 +1,5 @@
 import grpc from 'k6/net/grpc';
+import encoding from 'k6/encoding';
 import { check } from 'k6';
 import { Trend } from 'k6/metrics';
 
@@ -9,12 +10,12 @@ client.load(['../../proto', 'proto', '../proto'], 'prediction.proto');
 const payloadPath = __ENV.PAYLOAD_PATH || './payloads/small_payload.json';
 const targetAddr = __ENV.TARGET_ADDR || 'localhost:50050';
 
-// In k6, binary 'bytes' in protoreflect are passed as base64 string
+// In k6, binary 'bytes' in protoreflect must be Uint8Array!
 const rawPayload = JSON.parse(open(payloadPath));
 const requestBody = {
   images: rawPayload.map(item => ({
     filename: item.filename,
-    content: item.content_b64,
+    content: new Uint8Array(encoding.b64decode(item.content_b64)),
   })),
 };
 
@@ -38,6 +39,10 @@ export default function () {
   const isOk = check(response, {
     'status is OK': (r) => r && r.status === grpc.StatusOK,
   });
+
+  if (!isOk) {
+    console.error(`[gRPC Error] Status: ${response ? response.status : 'null'} | Error: ${response ? response.error : 'unknown'}`);
+  }
 
   if (isOk && response.message && response.message.timing) {
     const t = response.message.timing;
