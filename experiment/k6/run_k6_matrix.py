@@ -7,10 +7,11 @@ Orchestrates full experimental matrix execution using Grafana k6:
   x 3 Concurrency levels (10, 20, 30 VUs)
   = 18 conditions.
 
-Extracts metrics from k6 summary JSON exports and compiles:
-- results/k6/processed/k6_benchmark_matrix_summary.csv
-- results/k6/processed/final_k6_report.md
-- Comparative visualization charts in results/k6/charts/
+Features:
+- Validates Gateway / AI Service health before benchmark execution.
+- Employs --no-progress and captured output to prevent Colab terminal lag and browser freezing.
+- Automatically scales iterations = max(requests, VUs) to satisfy k6 concurrency rules.
+- Aggregates metrics from k6 summary JSON exports into CSV & visual charts.
 """
 
 import sys
@@ -20,6 +21,7 @@ import argparse
 import subprocess
 import json
 import csv
+import urllib.request
 from pathlib import Path
 import pandas as pd
 import matplotlib.pyplot as plt
@@ -35,12 +37,24 @@ PROTOCOLS = ["rest", "grpc"]
 PAYLOADS = ["small", "medium", "large"]
 CONCURRENCIES = [10, 20, 30]
 
+def check_services_ready(timeout_sec: int = 5) -> bool:
+    """Verifies that Gateway & AI Service are running and return HTTP 200 on /ready."""
+    try:
+        req = urllib.request.Request("http://localhost:8000/ready")
+        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
 def parse_k6_json(json_path: Path, proto: str):
     if not json_path.exists():
         return {}
 
-    with open(json_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
+    try:
+        with open(json_path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception:
+        return {}
 
     metrics = data.get("metrics", {})
 
@@ -85,9 +99,17 @@ def parse_k6_json(json_path: Path, proto: str):
 def generate_k6_charts(summary_csv: Path):
     if not summary_csv.exists():
         return
-    df = pd.read_csv(summary_csv)
+    try:
+        df = pd.read_csv(summary_csv)
+    except Exception:
+        return
     if df.empty:
         return
+
+    # Filter conditions that have positive throughput or latency
+    valid_df = df[df["throughput_req_sec"] > 0]
+    if valid_df.empty:
+        valid_df = df
 
     charts_dir.mkdir(parents=True, exist_ok=True)
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
@@ -96,14 +118,15 @@ def generate_k6_charts(summary_csv: Path):
     # 1. Latency Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_lat = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms")
-        pivot_lat.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-        ax.set_title("k6 Mean Latency Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
-        ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-        ax.set_ylabel("Mean Latency (ms)", fontsize=11, fontweight="bold")
-        plt.xticks(rotation=45, ha="right")
-        plt.tight_layout()
-        plt.savefig(charts_dir / "k6_response_time_comparison.png", dpi=300)
+        pivot_lat = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms")
+        if not pivot_lat.empty:
+            pivot_lat.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+            ax.set_title("k6 Mean Latency Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+            ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
+            ax.set_ylabel("Mean Latency (ms)", fontsize=11, fontweight="bold")
+            plt.xticks(rotation=45, ha="right")
+            plt.tight_layout()
+            plt.savefig(charts_dir / "k6_response_time_comparison.png", dpi=300)
         plt.close()
     except Exception as e:
         print(f"Failed to generate k6 latency chart: {e}")
@@ -111,14 +134,15 @@ def generate_k6_charts(summary_csv: Path):
     # 2. Throughput Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_thru = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec")
-        pivot_thru.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-        ax.set_title("k6 Throughput Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
-        ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-        ax.set_ylabel("Throughput (Requests/sec)", fontsize=11, fontweight="bold")
-        plt.xticks(rotation=45, ha="right")
-        plt.tight_layout()
-        plt.savefig(charts_dir / "k6_throughput_comparison.png", dpi=300)
+        pivot_thru = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec")
+        if not pivot_thru.empty:
+            pivot_thru.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+            ax.set_title("k6 Throughput Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+            ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
+            ax.set_ylabel("Throughput (Requests/sec)", fontsize=11, fontweight="bold")
+            plt.xticks(rotation=45, ha="right")
+            plt.tight_layout()
+            plt.savefig(charts_dir / "k6_throughput_comparison.png", dpi=300)
         plt.close()
     except Exception as e:
         print(f"Failed to generate k6 throughput chart: {e}")
@@ -126,14 +150,15 @@ def generate_k6_charts(summary_csv: Path):
     # 3. Data Transfer Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_data = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="data_sent_mb")
-        pivot_data.plot(kind="bar", ax=ax, color=["#F59E0B", "#8B5CF6"], edgecolor="black", width=0.7)
-        ax.set_title("k6 Data Sent (MB) Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
-        ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-        ax.set_ylabel("Data Sent (MB)", fontsize=11, fontweight="bold")
-        plt.xticks(rotation=45, ha="right")
-        plt.tight_layout()
-        plt.savefig(charts_dir / "k6_data_transfer_comparison.png", dpi=300)
+        pivot_data = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="data_sent_mb")
+        if not pivot_data.empty:
+            pivot_data.plot(kind="bar", ax=ax, color=["#F59E0B", "#8B5CF6"], edgecolor="black", width=0.7)
+            ax.set_title("k6 Data Sent (MB) Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+            ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
+            ax.set_ylabel("Data Sent (MB)", fontsize=11, fontweight="bold")
+            plt.xticks(rotation=45, ha="right")
+            plt.tight_layout()
+            plt.savefig(charts_dir / "k6_data_transfer_comparison.png", dpi=300)
         plt.close()
     except Exception as e:
         print(f"Failed to generate k6 data chart: {e}")
@@ -142,9 +167,22 @@ def generate_k6_charts(summary_csv: Path):
 
 def main():
     parser = argparse.ArgumentParser(description="Execute k6 Full Benchmark Matrix.")
-    parser.add_argument("--requests", type=int, default=10, help="Requests per condition (default: 10)")
+    parser.add_argument("--requests", type=int, default=10, help="Base requests per condition (default: 10)")
     parser.add_argument("--cooldown", type=int, default=5, help="Cooldown pause in seconds (default: 5)")
+    parser.add_argument("--protocols", nargs="+", default=PROTOCOLS, help="Protocols to test")
+    parser.add_argument("--payloads", nargs="+", default=PAYLOADS, help="Payloads to test")
+    parser.add_argument("--concurrencies", nargs="+", type=int, default=CONCURRENCIES, help="Concurrencies to test")
     args = parser.parse_args()
+
+    # 1. Pre-flight healthcheck
+    print("Checking Gateway & AI Service readiness (http://localhost:8000/ready)...")
+    if not check_services_ready():
+        print("\n" + "!" * 75)
+        print("ERROR: Gateway and/or AI Service is NOT running or not responding!")
+        print("Pastikan Anda telah menjalankan Cell 5 di Colab (Launch Services) sebelum menjalankan sel ini.")
+        print("!" * 75 + "\n")
+        sys.exit(1)
+    print("Services are ONLINE and READY!\n")
 
     raw_dir.mkdir(parents=True, exist_ok=True)
     processed_dir.mkdir(parents=True, exist_ok=True)
@@ -165,9 +203,9 @@ def main():
         writer.writeheader()
 
     matrix = []
-    for proto in PROTOCOLS:
-        for payload in PAYLOADS:
-            for conc in CONCURRENCIES:
+    for proto in args.protocols:
+        for payload in args.payloads:
+            for conc in args.concurrencies:
                 matrix.append({
                     "id": f"k6_{proto}_{payload}_c{conc}",
                     "protocol": proto,
@@ -177,7 +215,7 @@ def main():
 
     print("=" * 75)
     print(f"GRAFANA K6 BENCHMARK MATRIX ({len(matrix)} Conditions)")
-    print(f"Requests per condition: {args.requests} | Cooldown: {args.cooldown}s")
+    print(f"Target requests per condition: {args.requests} (scaled to max(req, VUs)) | Cooldown: {args.cooldown}s")
     print("=" * 75)
 
     for idx, cond in enumerate(matrix, 1):
@@ -186,8 +224,11 @@ def main():
         payload = cond["payload"]
         conc = cond["concurrency"]
 
+        # k6 requires iterations >= VUs for shared-iterations executor
+        target_iterations = max(args.requests, conc)
+
         print(f"\n[{idx}/{len(matrix)}] Executing k6 Condition: {cond_id.upper()}")
-        print(f"  Protocol={proto}, Payload={payload}, Concurrency={conc}, Requests={args.requests}")
+        print(f"  Protocol={proto}, Payload={payload}, VUs={conc}, Iterations={target_iterations}")
 
         if args.cooldown > 0:
             time.sleep(args.cooldown)
@@ -196,19 +237,29 @@ def main():
         payload_file = k6_dir / "payloads" / f"{payload}_payload.json"
         json_out = raw_dir / f"{cond_id}.json"
 
+        # --no-progress disables the animated progress bar to prevent Colab terminal freeze
         cmd = [
             "k6", "run",
+            "--no-progress",
             "--env", f"PAYLOAD_PATH={payload_file.as_posix()}",
             "--env", f"VUS={conc}",
-            "--env", f"ITERATIONS={args.requests}",
+            "--env", f"ITERATIONS={target_iterations}",
             "--summary-export", str(json_out),
             str(script_file)
         ]
 
-        try:
-            subprocess.run(cmd, check=True)
-        except Exception as e:
-            print(f"k6 execution warning: {e}")
+        # Capture output cleanly in background so terminal doesn't flood Colab
+        proc = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
+        if proc.returncode != 0:
+            # Print brief error diagnosis if failed
+            err_line = ""
+            for line in proc.stderr.splitlines():
+                if "ERRO" in line or "WARN" in line or "error" in line.lower():
+                    err_line = line.strip()
+                    break
+            if not err_line and proc.stderr:
+                err_line = proc.stderr.splitlines()[-1].strip()
+            print(f"  [k6 status: code {proc.returncode}] {err_line}")
 
         stats = parse_k6_json(json_out, proto)
 
@@ -217,7 +268,7 @@ def main():
             "protocol": proto,
             "payload": payload,
             "concurrency": conc,
-            "requests_target": args.requests,
+            "requests_target": target_iterations,
             "successful_requests": stats.get("successful_requests", 0),
             "success_rate": stats.get("success_rate", 0.0),
             "throughput_req_sec": stats.get("throughput_req_sec", 0.0),
@@ -238,7 +289,7 @@ def main():
             writer = csv.DictWriter(f, fieldnames=fieldnames)
             writer.writerow(row)
 
-        print(f"  Summary: Mean Latency={row['mean_latency_ms']}ms | Throughput={row['throughput_req_sec']} req/s | Success={row['success_rate']}%")
+        print(f"  Result: Latency={row['mean_latency_ms']}ms | Throughput={row['throughput_req_sec']} req/s | Success={row['success_rate']}%")
 
     print("\nBenchmark matrix completed. Generating charts...")
     generate_k6_charts(summary_csv)
