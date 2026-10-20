@@ -237,10 +237,10 @@ def main():
         payload_file = k6_dir / "payloads" / f"{payload}_payload.json"
         json_out = raw_dir / f"{cond_id}.json"
 
-        # --no-progress disables the animated progress bar to prevent Colab terminal freeze
+        # --quiet disables the animated progress bar to prevent Colab terminal freeze
         cmd = [
             "k6", "run",
-            "--no-progress",
+            "--quiet",
             "--env", f"PAYLOAD_PATH={payload_file.as_posix()}",
             "--env", f"VUS={conc}",
             "--env", f"ITERATIONS={target_iterations}",
