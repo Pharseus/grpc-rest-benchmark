@@ -1,14 +1,6 @@
-# Apache JMeter Benchmark Configuration
+# Apache JMeter Benchmark Configuration (Deprecated in favor of Grafana k6)
 
-This directory contains test plans for executing load tests using Apache JMeter.
+> **Note:** Due to Apache JMeter lacking native gRPC HTTP/2 support (requiring third-party plugins with binary `bytes` limitations), the primary load generator for this study has been migrated to **Grafana k6** in [`experiment/k6/`](../k6/README.md) and [`Colab_k6_Benchmark_Runner.ipynb`](../../Colab_k6_Benchmark_Runner.ipynb).
 
-## Contents
-- `rest_benchmark_plan.jmx`: JMeter Test Plan for REST Gateway testing with parameterizable threads, ramp-up time, loop count, and host/port.
-
-## Running Headless via CLI
-```bash
-jmeter -n -t experiment/jmeter/rest_benchmark_plan.jmx -l results/raw/rest/jmeter_output.csv -e -o results/processed/jmeter_dashboard/ -JTHREADS=10 -JLOOPS=5
-```
-
-## Note on gRPC in JMeter
-gRPC testing in Apache JMeter requires the third-party `jmeter-grpc-request` plugin. Alternatively, the automated Python harness (`experiment/scripts/run_benchmark.py` and `experiment/scripts/run_pilot.py`) natively executes both REST and gRPC with exact concurrency control without requiring external plugins.
+## Legacy Contents
+- `rest_benchmark_plan.jmx`: Legacy JMeter Test Plan for REST Gateway testing.

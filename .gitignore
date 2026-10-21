@@ -78,3 +78,5 @@ results/k6/charts/*
 benchmark_results_colab*
 *.zip
 *.log
+
+experiment/k6/payloads/*.bin
