@@ -43,7 +43,25 @@ charts_dir = results_k6_dir / "charts"
 
 PROTOCOLS = ["rest", "grpc"]
 PAYLOADS = ["small", "medium", "large"]
-CONCURRENCIES = [10, 20, 30]
+CONCURRENCIES = [5, 10, 20]
+
+
+def find_k6_bin(preferred: str = "k6") -> str:
+    """Finds k6 binary from PATH, standard Windows install locations, or Linux paths."""
+    if shutil.which(preferred):
+        return preferred
+    candidate_paths = [
+        Path(preferred),
+        Path(r"C:\Program Files\k6\k6.exe"),
+        Path(r"C:\Program Files (x86)\k6\k6.exe"),
+        Path(os.environ.get("LOCALAPPDATA", "")) / "Programs" / "k6" / "k6.exe",
+        Path("/usr/local/bin/k6"),
+        Path("/usr/bin/k6"),
+    ]
+    for p in candidate_paths:
+        if p.exists() and p.is_file():
+            return str(p)
+    return preferred
 
 
 def check_services_ready(timeout_sec: int = 5) -> bool:
@@ -312,7 +330,7 @@ def generate_k6_charts_and_report(summary_csv: Path):
 def main():
     parser = argparse.ArgumentParser(description="Execute Grafana k6 Full Benchmark Matrix.")
     parser.add_argument("--requests", type=int, default=10, help="Base requests per condition (default: 10)")
-    parser.add_argument("--cooldown", type=int, default=5, help="Cooldown pause in seconds (default: 5)")
+    parser.add_argument("--cooldown", type=int, default=30, help="Cooldown pause in seconds (default: 30)")
     parser.add_argument("--protocols", nargs="+", default=PROTOCOLS, help="Protocols to test")
     parser.add_argument("--payloads", nargs="+", default=PAYLOADS, help="Payloads to test")
     parser.add_argument("--concurrencies", nargs="+", type=int, default=CONCURRENCIES, help="Concurrencies to test")
@@ -320,10 +338,12 @@ def main():
     parser.add_argument("--resume", action="store_true", help="Skip conditions already completed in summary")
     args = parser.parse_args()
 
-    # 1. Verify k6 binary is available
-    if not shutil.which(args.k6_bin) and not Path(args.k6_bin).exists():
-        print(f"ERROR: k6 binary '{args.k6_bin}' not found in PATH! Install Grafana k6 first.")
+    # 1. Resolve k6 binary path
+    k6_executable = find_k6_bin(args.k6_bin)
+    if not shutil.which(k6_executable) and not Path(k6_executable).exists():
+        print(f"ERROR: k6 binary '{args.k6_bin}' not found! Install Grafana k6 or specify via --k6-bin.")
         sys.exit(1)
+    args.k6_bin = k6_executable
 
     # 2. Pre-flight healthcheck
     print("Checking Gateway & AI Service readiness (http://localhost:8000/ready)...")
@@ -405,7 +425,14 @@ def main():
         print(f"  Protocol={proto}, Payload={payload}, VUs={conc}, Iterations={target_iterations}")
 
         if args.cooldown > 0:
-            time.sleep(args.cooldown)
+            print(f"  [Cooldown] Pausing {args.cooldown}s for GC memory reclamation & connection reset...")
+            remaining = args.cooldown
+            while remaining > 0:
+                step = min(5, remaining)
+                time.sleep(step)
+                remaining -= step
+                if remaining > 0:
+                    print(f"    ... {remaining}s remaining", flush=True)
 
         script_file = k6_dir / f"{proto}_benchmark.js"
         payload_file = k6_dir / "payloads" / f"{payload}_payload.json"
@@ -545,9 +572,9 @@ def main():
             f"CPU={row['peak_cpu_percent']}%"
         )
 
-        generate_k6_charts_and_report(summary_csv)
-
     print("\n" + "=" * 75)
+    print("Generating Final Benchmark Charts and Report (post-experiment)...")
+    generate_k6_charts_and_report(summary_csv)
     print("GRAFANA K6 BENCHMARK MATRIX COMPLETED!")
     print(f"Summary CSV      : {summary_csv}")
     print(f"Markdown Report  : {processed_dir / 'k6_final_benchmark_report.md'}")

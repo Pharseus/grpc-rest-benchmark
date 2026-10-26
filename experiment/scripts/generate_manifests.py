@@ -20,8 +20,8 @@ from pathlib import Path
 SEED = 42
 TARGETS = {
     "small": {"count": 7, "target_bytes": 1.0 * 1024 * 1024},
-    "medium": {"count": 33, "target_bytes": 5.0 * 1024 * 1024},
-    "large": {"count": 67, "target_bytes": 10.0 * 1024 * 1024},
+    "medium": {"count": 14, "target_bytes": 2.0 * 1024 * 1024},
+    "large": {"count": 21, "target_bytes": 3.0 * 1024 * 1024},
 }
 
 def load_inventory(inventory_csv: Path):
