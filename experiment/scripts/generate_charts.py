@@ -19,9 +19,16 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
         return
 
     df = pd.read_csv(summary_csv)
+    df = df[df["throughput_req_sec"] > 0].copy()
     if df.empty:
-        print("Summary CSV is empty.")
+        print("Summary CSV has no valid rows.")
         return
+
+    payload_order = [p for p in ["small", "medium", "large"] if p in df["payload"].unique()]
+    df["payload"] = pd.Categorical(df["payload"], categories=payload_order, ordered=True)
+    conc_order = sorted(df["concurrency"].unique())
+    df["concurrency"] = pd.Categorical(df["concurrency"], categories=conc_order, ordered=True)
+    df = df.sort_values(["payload", "concurrency"])
 
     charts_dir.mkdir(parents=True, exist_ok=True)
     processed_dir.mkdir(parents=True, exist_ok=True)
@@ -35,7 +42,7 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
     # 1. Response Time / Mean Latency Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_lat = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms")
+        pivot_lat = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms", sort=False)
         pivot_lat.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
         ax.set_title("Mean Latency (Response Time) Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
         ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
@@ -52,7 +59,7 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
     # 2. Throughput Comparison Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_thru = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec")
+        pivot_thru = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec", sort=False)
         pivot_thru.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
         ax.set_title("Throughput Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
         ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
@@ -67,14 +74,15 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
         print(f"Failed to generate throughput chart: {e}")
 
     # 3. Network Traffic Comparison Chart
-    if "network_mb" in df.columns and df["network_mb"].sum() > 0:
+    net_col = "data_sent_mb" if ("data_sent_mb" in df.columns and df["data_sent_mb"].sum() > 0) else "network_mb"
+    if net_col in df.columns and df[net_col].sum() > 0:
         try:
             fig, ax = plt.subplots(figsize=(10, 6))
-            pivot_net = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="network_mb")
+            pivot_net = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values=net_col, sort=False)
             pivot_net.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-            ax.set_title("Network Payload Size Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+            ax.set_title("Data Transfer Volume Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
             ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-            ax.set_ylabel("Total Network Traffic (MB)", fontsize=11, fontweight="bold")
+            ax.set_ylabel("Data Transfer (MB)", fontsize=11, fontweight="bold")
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             net_chart = charts_dir / "network_traffic_comparison.png"
@@ -88,7 +96,7 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
     if "peak_cpu_percent" in df.columns:
         try:
             fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-            pivot_cpu = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_cpu_percent")
+            pivot_cpu = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_cpu_percent", sort=False)
             pivot_cpu.plot(kind="bar", ax=ax1, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
             ax1.set_title("Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
             ax1.set_xlabel("(Payload, Concurrency)", fontsize=10)
@@ -96,7 +104,7 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
             ax1.tick_params(axis='x', rotation=45)
 
             if "peak_mem_mib" in df.columns:
-                pivot_mem = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_mem_mib")
+                pivot_mem = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_mem_mib", sort=False)
                 pivot_mem.plot(kind="bar", ax=ax2, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
                 ax2.set_title("Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
                 ax2.set_xlabel("(Payload, Concurrency)", fontsize=10)

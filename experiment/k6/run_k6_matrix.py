@@ -223,15 +223,26 @@ def generate_k6_charts_and_report(summary_csv: Path):
     if valid_df.empty:
         valid_df = df
 
+    # Enforce logical ordering: small -> medium -> large, and numeric concurrency
+    valid_df = valid_df.copy()
+    payload_order = [p for p in ["small", "medium", "large"] if p in valid_df["payload"].unique()]
+    valid_df["payload"] = pd.Categorical(valid_df["payload"], categories=payload_order, ordered=True)
+    conc_order = sorted(valid_df["concurrency"].unique())
+    valid_df["concurrency"] = pd.Categorical(valid_df["concurrency"], categories=conc_order, ordered=True)
+    valid_df = valid_df.sort_values(["payload", "concurrency"])
+
     charts_dir.mkdir(parents=True, exist_ok=True)
     processed_dir.mkdir(parents=True, exist_ok=True)
+    root_charts_dir = project_root / "results" / "charts"
+    root_charts_dir.mkdir(parents=True, exist_ok=True)
+
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
     plt.rcParams["font.sans-serif"] = "DejaVu Sans"
 
     # 1. Latency Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_lat = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms")
+        pivot_lat = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms", sort=False)
         if not pivot_lat.empty:
             pivot_lat.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
             ax.set_title("k6 Mean Latency Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
@@ -240,6 +251,7 @@ def generate_k6_charts_and_report(summary_csv: Path):
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_response_time_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "response_time_comparison.png", dpi=300)
         plt.close()
     except Exception as e:
         print(f"Failed to generate k6 latency chart: {e}")
@@ -247,7 +259,7 @@ def generate_k6_charts_and_report(summary_csv: Path):
     # 2. Throughput Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_thru = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec")
+        pivot_thru = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec", sort=False)
         if not pivot_thru.empty:
             pivot_thru.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
             ax.set_title("k6 Throughput Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
@@ -256,6 +268,7 @@ def generate_k6_charts_and_report(summary_csv: Path):
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_throughput_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "throughput_comparison.png", dpi=300)
         plt.close()
     except Exception as e:
         print(f"Failed to generate k6 throughput chart: {e}")
@@ -263,17 +276,18 @@ def generate_k6_charts_and_report(summary_csv: Path):
     # 3. Network / Data Transfer Chart
     try:
         fig, ax = plt.subplots(figsize=(10, 6))
-        net_col = "network_mb" if ("network_mb" in valid_df.columns and valid_df["network_mb"].sum() > 0) else "data_sent_mb"
-        pivot_data = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values=net_col)
+        net_col = "data_sent_mb" if ("data_sent_mb" in valid_df.columns and valid_df["data_sent_mb"].sum() > 0) else "network_mb"
+        pivot_data = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values=net_col, sort=False)
         if not pivot_data.empty:
-            pivot_data.plot(kind="bar", ax=ax, color=["#F59E0B", "#8B5CF6"], edgecolor="black", width=0.7)
-            ax.set_title("k6 Network Payload / Data Transfer (MB): REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+            pivot_data.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+            ax.set_title("k6 Data Transfer Volume (MB): REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
             ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-            ax.set_ylabel("Traffic Volume (MB)", fontsize=11, fontweight="bold")
+            ax.set_ylabel("Data Sent (MB)", fontsize=11, fontweight="bold")
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_data_transfer_comparison.png", dpi=300)
             plt.savefig(charts_dir / "k6_network_traffic_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "network_traffic_comparison.png", dpi=300)
         plt.close()
     except Exception as e:
         print(f"Failed to generate k6 data chart: {e}")
@@ -282,7 +296,7 @@ def generate_k6_charts_and_report(summary_csv: Path):
     if "peak_cpu_percent" in valid_df.columns and (valid_df["peak_cpu_percent"].sum() > 0 or valid_df["peak_mem_mib"].sum() > 0):
         try:
             fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-            pivot_cpu = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_cpu_percent")
+            pivot_cpu = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_cpu_percent", sort=False)
             if not pivot_cpu.empty:
                 pivot_cpu.plot(kind="bar", ax=ax1, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
                 ax1.set_title("Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
@@ -291,7 +305,7 @@ def generate_k6_charts_and_report(summary_csv: Path):
                 ax1.tick_params(axis="x", rotation=45)
 
             if "peak_mem_mib" in valid_df.columns:
-                pivot_mem = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_mem_mib")
+                pivot_mem = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_mem_mib", sort=False)
                 if not pivot_mem.empty:
                     pivot_mem.plot(kind="bar", ax=ax2, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
                     ax2.set_title("Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
@@ -301,12 +315,14 @@ def generate_k6_charts_and_report(summary_csv: Path):
 
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_resource_utilization_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "resource_utilization_comparison.png", dpi=300)
             plt.close()
         except Exception as e:
             print(f"Failed to generate k6 resource chart: {e}")
 
     # 5. Markdown Report
     report_file = processed_dir / "k6_final_benchmark_report.md"
+    root_report_file = project_root / "results" / "processed" / "final_benchmark_report.md"
     with open(report_file, mode="w", encoding="utf-8") as f:
         f.write("# Full Experimental Benchmark Report — Grafana k6 (Phase 4)\n\n")
         f.write("## 1. Overview\n")
@@ -325,6 +341,12 @@ def generate_k6_charts_and_report(summary_csv: Path):
         f.write("- **Throughput**: `results/k6/charts/k6_throughput_comparison.png`\n")
         f.write("- **Network / Data Transfer**: `results/k6/charts/k6_network_traffic_comparison.png`\n")
         f.write("- **Resource Utilization**: `results/k6/charts/k6_resource_utilization_comparison.png`\n")
+
+    try:
+        shutil.copyfile(report_file, root_report_file)
+        shutil.copyfile(summary_csv, project_root / "results" / "processed" / "benchmark_matrix_summary.csv")
+    except Exception:
+        pass
 
 
 def main():
