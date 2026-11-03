@@ -1,3 +1,4 @@
+import time
 import logging
 import grpc
 from concurrent import futures
@@ -22,8 +23,10 @@ class PredictionServicer(prediction_pb2_grpc.PredictionServiceServicer):
         if not request.images:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "No images provided in PredictionRequest")
 
-        # Convert Protobuf images (filename, bytes content) to common internal tuple format
+        # Convert Protobuf images (filename, bytes content) with unpacking stopwatch
+        t0 = time.perf_counter()
         items = [(img.filename, img.content) for img in request.images]
+        deser_ms = round((time.perf_counter() - t0) * 1000, 2)
 
         try:
             result = inference_service.predict(items)
@@ -40,10 +43,11 @@ class PredictionServicer(prediction_pb2_grpc.PredictionServiceServicer):
             for p in result["predictions"]
         ]
 
+        server_total_ms = round(result["timing"]["total_ms"] + deser_ms, 2)
         timing = prediction_pb2.DiagnosticTiming(
             preprocessing_ms=result["timing"]["preprocessing_ms"],
             inference_ms=result["timing"]["inference_ms"],
-            total_ms=result["timing"]["total_ms"]
+            total_ms=server_total_ms
         )
 
         return prediction_pb2.PredictionResponse(

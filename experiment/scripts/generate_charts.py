@@ -92,34 +92,91 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
         except Exception as e:
             print(f"Failed to generate network chart: {e}")
 
-    # 4. CPU & Memory Utilization
-    if "peak_cpu_percent" in df.columns:
+    # 4. Latency Decomposition / Time Breakdown Chart (Network Transit vs Server Processing)
+    if "mean_processing_ms" in df.columns and "mean_network_transit_ms" in df.columns:
         try:
-            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-            pivot_cpu = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_cpu_percent", sort=False)
-            pivot_cpu.plot(kind="bar", ax=ax1, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-            ax1.set_title("Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
-            ax1.set_xlabel("(Payload, Concurrency)", fontsize=10)
-            ax1.set_ylabel("CPU %", fontsize=10)
-            ax1.tick_params(axis='x', rotation=45)
+            fig, (ax_proc, ax_net) = plt.subplots(1, 2, figsize=(14, 5))
+            piv_proc = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_processing_ms", sort=False)
+            if not piv_proc.empty:
+                piv_proc.plot(kind="bar", ax=ax_proc, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_proc.set_title("Server Processing Time (ms): REST vs gRPC", fontsize=12, fontweight="bold")
+                ax_proc.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_proc.set_ylabel("Server Processing Time (ms)", fontsize=10)
+                ax_proc.tick_params(axis='x', rotation=45)
 
-            if "peak_mem_mib" in df.columns:
-                pivot_mem = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_mem_mib", sort=False)
-                pivot_mem.plot(kind="bar", ax=ax2, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax2.set_title("Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
-                ax2.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax2.set_ylabel("Memory (MiB)", fontsize=10)
-                ax2.tick_params(axis='x', rotation=45)
+            piv_net = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_network_transit_ms", sort=False)
+            if not piv_net.empty:
+                piv_net.plot(kind="bar", ax=ax_net, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_net.set_title("Network Transit Time (ms): REST vs gRPC", fontsize=12, fontweight="bold")
+                ax_net.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_net.set_ylabel("Network Transit Time (ms)", fontsize=10)
+                ax_net.tick_params(axis='x', rotation=45)
 
             plt.tight_layout()
-            res_chart = charts_dir / "resource_utilization_comparison.png"
-            plt.savefig(res_chart, dpi=300)
+            breakdown_chart = charts_dir / "time_breakdown_comparison.png"
+            plt.savefig(breakdown_chart, dpi=300)
             plt.close()
-            print(f"Generated: {res_chart}")
+            print(f"Generated: {breakdown_chart}")
         except Exception as e:
-            print(f"Failed to generate resource chart: {e}")
+            print(f"Failed to generate time breakdown chart: {e}")
 
-    # 5. Generate Markdown Report
+    # 5. Separated CPU Utilization (Gateway vs AI Service)
+    if "gateway_peak_cpu_percent" in df.columns and "ai_peak_cpu_percent" in df.columns:
+        try:
+            fig, (ax_gw, ax_ai) = plt.subplots(1, 2, figsize=(14, 5))
+            pivot_gw_cpu = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="gateway_peak_cpu_percent", sort=False)
+            if not pivot_gw_cpu.empty:
+                pivot_gw_cpu.plot(kind="bar", ax=ax_gw, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_gw.set_title("Gateway Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                ax_gw.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_gw.set_ylabel("Gateway CPU %", fontsize=10)
+                ax_gw.tick_params(axis='x', rotation=45)
+
+            pivot_ai_cpu = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="ai_peak_cpu_percent", sort=False)
+            if not pivot_ai_cpu.empty:
+                pivot_ai_cpu.plot(kind="bar", ax=ax_ai, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_ai.set_title("AI Service Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                ax_ai.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_ai.set_ylabel("AI Service CPU %", fontsize=10)
+                ax_ai.tick_params(axis='x', rotation=45)
+
+            plt.tight_layout()
+            sep_cpu_chart = charts_dir / "separated_cpu_comparison.png"
+            plt.savefig(sep_cpu_chart, dpi=300)
+            plt.close()
+            print(f"Generated: {sep_cpu_chart}")
+        except Exception as e:
+            print(f"Failed to generate separated CPU chart: {e}")
+
+    # 6. Separated Memory Usage (Gateway vs AI Service)
+    if "gateway_peak_mem_mib" in df.columns and "ai_peak_mem_mib" in df.columns:
+        try:
+            fig, (ax_gw_m, ax_ai_m) = plt.subplots(1, 2, figsize=(14, 5))
+            pivot_gw_mem = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="gateway_peak_mem_mib", sort=False)
+            if not pivot_gw_mem.empty:
+                pivot_gw_mem.plot(kind="bar", ax=ax_gw_m, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_gw_m.set_title("Gateway Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                ax_gw_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_gw_m.set_ylabel("Gateway Memory (MiB)", fontsize=10)
+                ax_gw_m.tick_params(axis='x', rotation=45)
+
+            pivot_ai_mem = df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="ai_peak_mem_mib", sort=False)
+            if not pivot_ai_mem.empty:
+                pivot_ai_mem.plot(kind="bar", ax=ax_ai_m, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_ai_m.set_title("AI Service Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                ax_ai_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_ai_m.set_ylabel("AI Service Memory (MiB)", fontsize=10)
+                ax_ai_m.tick_params(axis='x', rotation=45)
+
+            plt.tight_layout()
+            sep_mem_chart = charts_dir / "separated_memory_comparison.png"
+            plt.savefig(sep_mem_chart, dpi=300)
+            plt.close()
+            print(f"Generated: {sep_mem_chart}")
+        except Exception as e:
+            print(f"Failed to generate separated memory chart: {e}")
+
+    # 7. Generate Markdown Report
     report_file = processed_dir / "final_benchmark_report.md"
     with open(report_file, mode="w", encoding="utf-8") as f:
         f.write("# Full Experimental Benchmark Report (Phase 4)\n\n")
@@ -127,7 +184,6 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
         f.write(f"This report presents empirical findings comparing **REST (HTTP/1.1)** against **gRPC (HTTP/2 + Protobuf)** across 18 conditions.\n\n")
         f.write("## 2. Benchmark Summary Table\n\n")
         
-        # Self-contained markdown table format without tabulate dependency
         headers = list(df.columns)
         f.write("| " + " | ".join(headers) + " |\n")
         f.write("| " + " | ".join(["---"] * len(headers)) + " |\n")
@@ -137,8 +193,11 @@ def generate_visualizations(summary_csv: Path, charts_dir: Path, processed_dir: 
         f.write("\n\n## 3. Visual Charts\n")
         f.write("- **Response Time**: `results/charts/response_time_comparison.png`\n")
         f.write("- **Throughput**: `results/charts/throughput_comparison.png`\n")
+        f.write("- **Time Breakdown**: `results/charts/time_breakdown_comparison.png`\n")
+        f.write("- **Separated CPU**: `results/charts/separated_cpu_comparison.png`\n")
+        f.write("- **Separated Memory**: `results/charts/separated_memory_comparison.png`\n")
         f.write("- **Network Traffic**: `results/charts/network_traffic_comparison.png`\n")
-        f.write("- **Resource Utilization**: `results/charts/resource_utilization_comparison.png`\n")
+
 
     print(f"Generated report: {report_file}")
 

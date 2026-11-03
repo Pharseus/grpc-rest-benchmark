@@ -52,6 +52,7 @@ function getMultipartPayload() {
 // Custom Diagnostic Metrics
 const serverPrepTime = new Trend('server_preprocessing_ms');
 const serverInfTime = new Trend('server_inference_ms');
+const serverDeserTime = new Trend('server_deserialization_ms');
 const serverTotalTime = new Trend('server_total_ms');
 const successfulRequests = new Counter('successful_requests');
 
@@ -105,6 +106,10 @@ export default function () {
   if (parsed && parsed.timing) {
     serverPrepTime.add(parsed.timing.preprocessing_ms || 0);
     serverInfTime.add(parsed.timing.inference_ms || 0);
-    serverTotalTime.add(parsed.timing.total_ms || 0);
+    if (parsed.timing.deserialization_ms !== undefined) {
+      serverDeserTime.add(parsed.timing.deserialization_ms || 0);
+    }
+    serverTotalTime.add(parsed.timing.server_processing_ms || parsed.timing.total_ms || 0);
   }
 }
+

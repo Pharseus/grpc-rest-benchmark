@@ -111,6 +111,9 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
 
     prep = _metric_dict(metrics, "server_preprocessing_ms")
     inf = _metric_dict(metrics, "server_inference_ms")
+    deser = _metric_dict(metrics, "server_deserialization_ms")
+    tot_proc = _metric_dict(metrics, "server_total_ms")
+
     iters = _metric_dict(metrics, "iterations")
     sent = _metric_dict(metrics, "data_sent")
     received = _metric_dict(metrics, "data_received")
@@ -122,7 +125,6 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
     if "count" in succ_counter:
         success = int(succ_counter.get("count", 0))
     elif "passes" in checks and "fails" in checks:
-        # 2 checks per request ('status is OK/200' and 'all images received')
         passes = int(checks.get("passes", 0))
         fails = int(checks.get("fails", 0))
         success = passes // 2 if (passes + fails) > 0 else 0
@@ -135,20 +137,36 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
     success_rate = round((success / total_reqs * 100), 2) if total_reqs > 0 else 0.0
     throughput = round(float(succ_counter.get("rate", iters.get("rate", 0.0))), 2) if success > 0 else 0.0
 
+    mean_lat = round(float(dur.get("avg", 0.0)), 2)
+    mean_prep = round(float(prep.get("avg", 0.0)), 2)
+    mean_inf = round(float(inf.get("avg", 0.0)), 2)
+    mean_deser = round(float(deser.get("avg", 0.0)), 2)
+
+    raw_tot_proc = float(tot_proc.get("avg", 0.0))
+    if raw_tot_proc > 0:
+        mean_proc = round(raw_tot_proc, 2)
+    else:
+        mean_proc = round(mean_prep + mean_inf + mean_deser, 2)
+
+    mean_net_transit = round(max(0.0, mean_lat - mean_proc), 2)
+
     return {
         "total_requests": total_reqs,
         "successful_requests": success,
         "success_rate": success_rate,
         "throughput_req_sec": throughput,
-        "mean_latency_ms": round(float(dur.get("avg", 0.0)), 2),
+        "mean_latency_ms": mean_lat,
         "median_latency_ms": round(float(dur.get("med", 0.0)), 2),
         "min_latency_ms": round(float(dur.get("min", 0.0)), 2),
         "max_latency_ms": round(float(dur.get("max", 0.0)), 2),
         "p90_latency_ms": round(float(dur.get("p(90)", 0.0)), 2),
         "p95_latency_ms": round(float(dur.get("p(95)", 0.0)), 2),
         "p99_latency_ms": round(float(dur.get("p(99)", dur.get("p(95)", 0.0))), 2),
-        "mean_prep_ms": round(float(prep.get("avg", 0.0)), 2),
-        "mean_inf_ms": round(float(inf.get("avg", 0.0)), 2),
+        "mean_prep_ms": mean_prep,
+        "mean_inf_ms": mean_inf,
+        "mean_deser_ms": mean_deser,
+        "mean_processing_ms": mean_proc,
+        "mean_network_transit_ms": mean_net_transit,
         "data_sent_mb": round(float(sent.get("count", 0)) / (1024 * 1024), 2),
         "data_received_mb": round(float(received.get("count", 0)) / (1024 * 1024), 2),
         "max_vus": int(vus.get("max", 0)),
@@ -156,21 +174,34 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
 
 
 def parse_resource_metrics(res_csv_path: Path) -> dict:
+    empty_result = {
+        "gateway_peak_cpu_percent": 0.0,
+        "gateway_avg_cpu_percent": 0.0,
+        "gateway_peak_mem_mib": 0.0,
+        "ai_peak_cpu_percent": 0.0,
+        "ai_avg_cpu_percent": 0.0,
+        "ai_peak_mem_mib": 0.0,
+        "peak_cpu_percent": 0.0,
+        "avg_cpu_percent": 0.0,
+        "peak_mem_mib": 0.0,
+    }
     if not res_csv_path.exists():
-        return {"peak_cpu_percent": 0.0, "avg_cpu_percent": 0.0, "peak_mem_mib": 0.0}
+        return empty_result
 
-    cpu_vals = []
-    mem_vals = []
+    gw_cpus, gw_mems = [], []
+    ai_cpus, ai_mems = [], []
 
     with open(res_csv_path, mode="r", encoding="utf-8") as f:
         reader = csv.DictReader(f)
         for row in reader:
+            container = row.get("container", "").lower()
             try:
-                cpu_vals.append(float(row.get("cpu_percent", 0)))
+                cpu_val = float(row.get("cpu_percent", 0))
             except Exception:
-                pass
+                cpu_val = 0.0
 
             raw_mem = row.get("mem_usage_raw", "")
+            mem_val = 0.0
             m = re.search(r"([\d\.]+)\s*([A-Za-z]+)", raw_mem)
             if m:
                 val = float(m.group(1))
@@ -179,13 +210,33 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
                     val *= 1024
                 elif "kib" in unit:
                     val /= 1024
-                mem_vals.append(val)
+                mem_val = val
+
+            if "gateway" in container:
+                gw_cpus.append(cpu_val)
+                gw_mems.append(mem_val)
+            elif "ai" in container:
+                ai_cpus.append(cpu_val)
+                ai_mems.append(mem_val)
+            else:
+                ai_cpus.append(cpu_val)
+                ai_mems.append(mem_val)
+
+    all_cpus = gw_cpus + ai_cpus
+    all_mems = gw_mems + ai_mems
 
     return {
-        "peak_cpu_percent": round(max(cpu_vals), 2) if cpu_vals else 0.0,
-        "avg_cpu_percent": round(statistics.mean(cpu_vals), 2) if cpu_vals else 0.0,
-        "peak_mem_mib": round(max(mem_vals), 2) if mem_vals else 0.0,
+        "gateway_peak_cpu_percent": round(max(gw_cpus), 2) if gw_cpus else 0.0,
+        "gateway_avg_cpu_percent": round(statistics.mean(gw_cpus), 2) if gw_cpus else 0.0,
+        "gateway_peak_mem_mib": round(max(gw_mems), 2) if gw_mems else 0.0,
+        "ai_peak_cpu_percent": round(max(ai_cpus), 2) if ai_cpus else 0.0,
+        "ai_avg_cpu_percent": round(statistics.mean(ai_cpus), 2) if ai_cpus else 0.0,
+        "ai_peak_mem_mib": round(max(ai_mems), 2) if ai_mems else 0.0,
+        "peak_cpu_percent": round(max(all_cpus), 2) if all_cpus else 0.0,
+        "avg_cpu_percent": round(statistics.mean(all_cpus), 2) if all_cpus else 0.0,
+        "peak_mem_mib": round(max(all_mems), 2) if all_mems else 0.0,
     }
+
 
 
 def parse_network_metrics(net_summary_path: Path, fallback_mb: float = 0.0) -> dict:
@@ -292,35 +343,88 @@ def generate_k6_charts_and_report(summary_csv: Path):
     except Exception as e:
         print(f"Failed to generate k6 data chart: {e}")
 
-    # 4. CPU & Memory Utilization Chart
-    if "peak_cpu_percent" in valid_df.columns and (valid_df["peak_cpu_percent"].sum() > 0 or valid_df["peak_mem_mib"].sum() > 0):
+    # 4. Latency Decomposition / Time Breakdown Chart (Network Transit vs Server Processing)
+    if "mean_processing_ms" in valid_df.columns and "mean_network_transit_ms" in valid_df.columns:
         try:
-            fig, (ax1, ax2) = plt.subplots(1, 2, figsize=(14, 5))
-            pivot_cpu = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_cpu_percent", sort=False)
-            if not pivot_cpu.empty:
-                pivot_cpu.plot(kind="bar", ax=ax1, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax1.set_title("Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
-                ax1.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax1.set_ylabel("CPU %", fontsize=10)
-                ax1.tick_params(axis="x", rotation=45)
+            fig, (ax_proc, ax_net) = plt.subplots(1, 2, figsize=(14, 5))
+            piv_proc = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_processing_ms", sort=False)
+            if not piv_proc.empty:
+                piv_proc.plot(kind="bar", ax=ax_proc, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_proc.set_title("Server Processing Time (ms): REST vs gRPC", fontsize=12, fontweight="bold")
+                ax_proc.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_proc.set_ylabel("Server Processing Time (ms)", fontsize=10)
+                ax_proc.tick_params(axis="x", rotation=45)
 
-            if "peak_mem_mib" in valid_df.columns:
-                pivot_mem = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="peak_mem_mib", sort=False)
-                if not pivot_mem.empty:
-                    pivot_mem.plot(kind="bar", ax=ax2, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                    ax2.set_title("Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
-                    ax2.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                    ax2.set_ylabel("Memory (MiB)", fontsize=10)
-                    ax2.tick_params(axis="x", rotation=45)
+            piv_net = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="mean_network_transit_ms", sort=False)
+            if not piv_net.empty:
+                piv_net.plot(kind="bar", ax=ax_net, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_net.set_title("Network Transit Time (ms): REST vs gRPC", fontsize=12, fontweight="bold")
+                ax_net.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_net.set_ylabel("Network Transit Time (ms)", fontsize=10)
+                ax_net.tick_params(axis="x", rotation=45)
 
             plt.tight_layout()
-            plt.savefig(charts_dir / "k6_resource_utilization_comparison.png", dpi=300)
-            plt.savefig(root_charts_dir / "resource_utilization_comparison.png", dpi=300)
+            plt.savefig(charts_dir / "k6_time_breakdown_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "time_breakdown_comparison.png", dpi=300)
             plt.close()
         except Exception as e:
-            print(f"Failed to generate k6 resource chart: {e}")
+            print(f"Failed to generate time breakdown chart: {e}")
 
-    # 5. Markdown Report
+    # 5. Separated CPU Utilization (Gateway vs AI Service)
+    if "gateway_peak_cpu_percent" in valid_df.columns and "ai_peak_cpu_percent" in valid_df.columns:
+        try:
+            fig, (ax_gw, ax_ai) = plt.subplots(1, 2, figsize=(14, 5))
+            pivot_gw_cpu = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="gateway_peak_cpu_percent", sort=False)
+            if not pivot_gw_cpu.empty:
+                pivot_gw_cpu.plot(kind="bar", ax=ax_gw, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_gw.set_title("Gateway Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                ax_gw.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_gw.set_ylabel("Gateway CPU %", fontsize=10)
+                ax_gw.tick_params(axis="x", rotation=45)
+
+            pivot_ai_cpu = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="ai_peak_cpu_percent", sort=False)
+            if not pivot_ai_cpu.empty:
+                pivot_ai_cpu.plot(kind="bar", ax=ax_ai, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_ai.set_title("AI Service Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                ax_ai.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_ai.set_ylabel("AI Service CPU %", fontsize=10)
+                ax_ai.tick_params(axis="x", rotation=45)
+
+            plt.tight_layout()
+            plt.savefig(charts_dir / "k6_separated_cpu_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "separated_cpu_comparison.png", dpi=300)
+            plt.close()
+        except Exception as e:
+            print(f"Failed to generate separated CPU chart: {e}")
+
+    # 6. Separated Memory Usage (Gateway vs AI Service)
+    if "gateway_peak_mem_mib" in valid_df.columns and "ai_peak_mem_mib" in valid_df.columns:
+        try:
+            fig, (ax_gw_m, ax_ai_m) = plt.subplots(1, 2, figsize=(14, 5))
+            pivot_gw_mem = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="gateway_peak_mem_mib", sort=False)
+            if not pivot_gw_mem.empty:
+                pivot_gw_mem.plot(kind="bar", ax=ax_gw_m, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_gw_m.set_title("Gateway Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                ax_gw_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_gw_m.set_ylabel("Gateway Memory (MiB)", fontsize=10)
+                ax_gw_m.tick_params(axis="x", rotation=45)
+
+            pivot_ai_mem = valid_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="ai_peak_mem_mib", sort=False)
+            if not pivot_ai_mem.empty:
+                pivot_ai_mem.plot(kind="bar", ax=ax_ai_m, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
+                ax_ai_m.set_title("AI Service Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                ax_ai_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                ax_ai_m.set_ylabel("AI Service Memory (MiB)", fontsize=10)
+                ax_ai_m.tick_params(axis="x", rotation=45)
+
+            plt.tight_layout()
+            plt.savefig(charts_dir / "k6_separated_memory_comparison.png", dpi=300)
+            plt.savefig(root_charts_dir / "separated_memory_comparison.png", dpi=300)
+            plt.close()
+        except Exception as e:
+            print(f"Failed to generate separated memory chart: {e}")
+
+    # 7. Markdown Report
     report_file = processed_dir / "k6_final_benchmark_report.md"
     root_report_file = project_root / "results" / "processed" / "final_benchmark_report.md"
     with open(report_file, mode="w", encoding="utf-8") as f:
@@ -339,8 +443,11 @@ def generate_k6_charts_and_report(summary_csv: Path):
         f.write("\n\n## 3. Visual Charts\n")
         f.write("- **Response Time**: `results/k6/charts/k6_response_time_comparison.png`\n")
         f.write("- **Throughput**: `results/k6/charts/k6_throughput_comparison.png`\n")
+        f.write("- **Time Breakdown**: `results/k6/charts/k6_time_breakdown_comparison.png`\n")
+        f.write("- **Separated CPU**: `results/k6/charts/k6_separated_cpu_comparison.png`\n")
+        f.write("- **Separated Memory**: `results/k6/charts/k6_separated_memory_comparison.png`\n")
         f.write("- **Network / Data Transfer**: `results/k6/charts/k6_network_traffic_comparison.png`\n")
-        f.write("- **Resource Utilization**: `results/k6/charts/k6_resource_utilization_comparison.png`\n")
+
 
     try:
         shutil.copyfile(report_file, root_report_file)
@@ -390,11 +497,15 @@ def main():
         "requests_target", "successful_requests", "success_rate", "throughput_req_sec",
         "mean_latency_ms", "median_latency_ms", "min_latency_ms", "max_latency_ms",
         "p90_latency_ms", "p95_latency_ms", "p99_latency_ms",
-        "mean_prep_ms", "mean_inf_ms",
+        "mean_prep_ms", "mean_inf_ms", "mean_deser_ms",
+        "mean_processing_ms", "mean_network_transit_ms",
+        "gateway_peak_cpu_percent", "gateway_avg_cpu_percent", "gateway_peak_mem_mib",
+        "ai_peak_cpu_percent", "ai_avg_cpu_percent", "ai_peak_mem_mib",
         "peak_cpu_percent", "avg_cpu_percent", "peak_mem_mib",
         "network_mb", "network_frames",
         "data_sent_mb", "data_received_mb",
     ]
+
 
     summary_data = {}
     completed_conditions = set()
@@ -572,6 +683,15 @@ def main():
             "p99_latency_ms": stats.get("p99_latency_ms", 0.0),
             "mean_prep_ms": stats.get("mean_prep_ms", 0.0),
             "mean_inf_ms": stats.get("mean_inf_ms", 0.0),
+            "mean_deser_ms": stats.get("mean_deser_ms", 0.0),
+            "mean_processing_ms": stats.get("mean_processing_ms", 0.0),
+            "mean_network_transit_ms": stats.get("mean_network_transit_ms", 0.0),
+            "gateway_peak_cpu_percent": res_stats.get("gateway_peak_cpu_percent", 0.0),
+            "gateway_avg_cpu_percent": res_stats.get("gateway_avg_cpu_percent", 0.0),
+            "gateway_peak_mem_mib": res_stats.get("gateway_peak_mem_mib", 0.0),
+            "ai_peak_cpu_percent": res_stats.get("ai_peak_cpu_percent", 0.0),
+            "ai_avg_cpu_percent": res_stats.get("ai_avg_cpu_percent", 0.0),
+            "ai_peak_mem_mib": res_stats.get("ai_peak_mem_mib", 0.0),
             "peak_cpu_percent": res_stats.get("peak_cpu_percent", 0.0),
             "avg_cpu_percent": res_stats.get("avg_cpu_percent", 0.0),
             "peak_mem_mib": res_stats.get("peak_mem_mib", 0.0),
@@ -589,10 +709,11 @@ def main():
                 writer.writerow(r)
 
         print(
-            f"  Result: Latency={row['mean_latency_ms']}ms (P95={row['p95_latency_ms']}ms) | "
+            f"  Result: Latency={row['mean_latency_ms']}ms (NetTransit={row['mean_network_transit_ms']}ms, ServerProc={row['mean_processing_ms']}ms) | "
             f"Throughput={row['throughput_req_sec']} req/s | Success={row['success_rate']}% | "
-            f"CPU={row['peak_cpu_percent']}%"
+            f"GW_CPU={row['gateway_peak_cpu_percent']}% | AI_CPU={row['ai_peak_cpu_percent']}%"
         )
+
 
     print("\n" + "=" * 75)
     print("Generating Final Benchmark Charts and Report (post-experiment)...")

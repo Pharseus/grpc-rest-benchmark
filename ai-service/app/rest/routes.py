@@ -1,3 +1,4 @@
+import time
 from typing import List
 from fastapi import APIRouter, UploadFile, File, HTTPException, status
 from fastapi.responses import JSONResponse
@@ -31,17 +32,23 @@ async def predict_rest(images: List[UploadFile] = File(...)):
             detail="No images provided in request"
         )
 
-    # Read binary bytes into memory
+    # Read binary bytes into memory with deserialization stopwatch
+    t0 = time.perf_counter()
     items = []
     for file in images:
         content = await file.read()
         items.append((file.filename, content))
+    deser_ms = round((time.perf_counter() - t0) * 1000, 2)
 
     try:
         result = inference_service.predict(items)
+        if "timing" in result:
+            result["timing"]["deserialization_ms"] = deser_ms
+            result["timing"]["server_processing_ms"] = round(result["timing"].get("total_ms", 0) + deser_ms, 2)
         return JSONResponse(content=result)
     except Exception as e:
         raise HTTPException(
             status_code=status.HTTP_500_INTERNAL_SERVER_ERROR,
             detail=f"Inference error: {str(e)}"
         )
+
