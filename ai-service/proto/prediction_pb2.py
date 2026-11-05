@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x10prediction.proto\x12\nprediction\"1\n\x0cImagePayload\x12\x10\n\x08\x66ilename\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x02 \x01(\x0c\"=\n\x11PredictionRequest\x12(\n\x06images\x18\x01 \x03(\x0b\x32\x18.prediction.ImagePayload\"<\n\nPrediction\x12\r\n\x05index\x18\x01 \x01(\x05\x12\x10\n\x08\x63lass_id\x18\x02 \x01(\x05\x12\r\n\x05label\x18\x03 \x01(\t\"T\n\x10\x44iagnosticTiming\x12\x18\n\x10preprocessing_ms\x18\x01 \x01(\x01\x12\x14\n\x0cinference_ms\x18\x02 \x01(\x01\x12\x10\n\x08total_ms\x18\x03 \x01(\x01\"\xa0\x01\n\x12PredictionResponse\x12+\n\x0bpredictions\x18\x01 \x03(\x0b\x32\x16.prediction.Prediction\x12\x17\n\x0fimages_received\x18\x02 \x01(\x05\x12\x16\n\x0e\x62ytes_received\x18\x03 \x01(\x03\x12,\n\x06timing\x18\x04 \x01(\x0b\x32\x1c.prediction.DiagnosticTiming2]\n\x11PredictionService\x12H\n\x07Predict\x12\x1d.prediction.PredictionRequest\x1a\x1e.prediction.PredictionResponseB\x1aZ\x18gateway/proto/predictionb\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x10prediction.proto\x12\nprediction\"1\n\x0cImagePayload\x12\x10\n\x08\x66ilename\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x02 \x01(\x0c\"=\n\x11PredictionRequest\x12(\n\x06images\x18\x01 \x03(\x0b\x32\x18.prediction.ImagePayload\"<\n\nPrediction\x12\r\n\x05index\x18\x01 \x01(\x05\x12\x10\n\x08\x63lass_id\x18\x02 \x01(\x05\x12\r\n\x05label\x18\x03 \x01(\t\"\xb4\x01\n\x10\x44iagnosticTiming\x12\x18\n\x10preprocessing_ms\x18\x01 \x01(\x01\x12\x14\n\x0cinference_ms\x18\x02 \x01(\x01\x12\x10\n\x08total_ms\x18\x03 \x01(\x01\x12(\n adapter_input_materialization_ms\x18\x04 \x01(\x01\x12\x15\n\rqueue_wait_ms\x18\x05 \x01(\x01\x12\x1d\n\x15handler_processing_ms\x18\x06 \x01(\x01\"\xa0\x01\n\x12PredictionResponse\x12+\n\x0bpredictions\x18\x01 \x03(\x0b\x32\x16.prediction.Prediction\x12\x17\n\x0fimages_received\x18\x02 \x01(\x05\x12\x16\n\x0e\x62ytes_received\x18\x03 \x01(\x03\x12,\n\x06timing\x18\x04 \x01(\x0b\x32\x1c.prediction.DiagnosticTiming2]\n\x11PredictionService\x12H\n\x07Predict\x12\x1d.prediction.PredictionRequest\x1a\x1e.prediction.PredictionResponseB\x1aZ\x18gateway/proto/predictionb\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -38,10 +38,10 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_PREDICTIONREQUEST']._serialized_end=144
   _globals['_PREDICTION']._serialized_start=146
   _globals['_PREDICTION']._serialized_end=206
-  _globals['_DIAGNOSTICTIMING']._serialized_start=208
-  _globals['_DIAGNOSTICTIMING']._serialized_end=292
-  _globals['_PREDICTIONRESPONSE']._serialized_start=295
-  _globals['_PREDICTIONRESPONSE']._serialized_end=455
-  _globals['_PREDICTIONSERVICE']._serialized_start=457
-  _globals['_PREDICTIONSERVICE']._serialized_end=550
+  _globals['_DIAGNOSTICTIMING']._serialized_start=209
+  _globals['_DIAGNOSTICTIMING']._serialized_end=389
+  _globals['_PREDICTIONRESPONSE']._serialized_start=392
+  _globals['_PREDICTIONRESPONSE']._serialized_end=552
+  _globals['_PREDICTIONSERVICE']._serialized_start=554
+  _globals['_PREDICTIONSERVICE']._serialized_end=647
 # @@protoc_insertion_point(module_scope)

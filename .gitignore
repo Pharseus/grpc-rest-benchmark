@@ -74,6 +74,10 @@ results/k6/processed/*
 results/k6/charts/*
 !results/k6/charts/.gitkeep
 
+# Isolated benchmark runs
+results/runs/*
+!results/runs/.gitkeep
+
 # Downloaded Colab Archives & Extracted Result Folders
 benchmark_results_colab*
 *.zip

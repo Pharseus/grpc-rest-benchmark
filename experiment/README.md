@@ -1,43 +1,75 @@
 # Experiment Artifacts and Manifests
 
-This directory contains deterministic manifests and dataset management scripts for benchmarking REST and gRPC protocols.
+This directory contains deterministic manifests, dataset management utilities, and load testing scripts for benchmarking REST and gRPC protocols.
 
-## Structure
+## 1. Directory Structure
 
-```
+```text
 experiment/
 ├── manifests/
-│   ├── inventory.csv   # Complete catalog of all images in Vehicles/
-│   ├── small.csv       # 10 images (~1.68 MB)
-│   ├── medium.csv      # 50 images (~7.71 MB)
-│   └── large.csv       # 100 images (~15.33 MB)
+│   ├── inventory.csv           # Complete dataset inventory of Vehicles/ (791 images)
+│   ├── small.csv               # 7 images (951,838 bytes / ~0.95 MB)
+│   ├── medium.csv              # 14 images (2,356,176 bytes / ~2.36 MB)
+│   └── large.csv               # 21 images (3,161,849 bytes / ~3.16 MB)
+├── k6/                         # Grafana k6 benchmark suite
+│   ├── rest_benchmark.js       # REST HTTP/1.1 load testing script
+│   ├── grpc_benchmark.js       # gRPC HTTP/2 load testing script
+│   ├── prepare_payloads.py     # Pre-builds binary multipart & Base64 JSON payloads
+│   ├── run_k6_matrix.py        # 18-condition matrix orchestrator
+│   └── payloads/               # Pre-built payload artifacts
 ├── scripts/
 │   ├── generate_inventory.py   # Scans Vehicles/ and builds inventory.csv
 │   ├── generate_manifests.py   # Deterministically samples small, medium, large sets
-│   ├── test_rest.py            # Functional test client for REST Gateway / AI Service
-│   ├── test_grpc.py            # Functional test client for gRPC Gateway / AI Service
-│   └── verify_equivalence.py   # Automated equivalence verification across REST and gRPC
+│   ├── capture_network.py      # TShark network packet monitor
+│   ├── monitor_resources.py    # Container CPU & RAM monitor
+│   ├── test_rest.py            # Functional test client for REST Gateway
+│   ├── test_grpc.py            # Functional test client for gRPC Gateway
+│   └── verify_equivalence.py   # Functional equivalence validator
 └── README.md
 ```
 
-## Payload Specification
+---
 
-| Manifest | Image Count | Exact Bytes | Approximate Size | Selection Method |
-|---|---|---|---|---|
-| `small.csv` | 10 | 1,678,261 bytes | ~1.68 MB (1.60 MiB) | Balanced category sampling, seed=52 |
-| `medium.csv` | 50 | 7,714,281 bytes | ~7.71 MB (7.36 MiB) | Balanced category sampling, seed=92 |
-| `large.csv` | 100 | 15,330,250 bytes | ~15.33 MB (14.62 MiB) | Balanced category sampling, seed=142 |
+## 2. Payload Specifications
 
-Selection is 100% deterministic using a fixed base seed of `42`.
+Manifests are deterministically selected from `Vehicles/` using a fixed random seed base (`SEED = 42`) and seed offset per payload count:
 
-## Regeneration
+| Manifest | Image Count | Exact Bytes | Size (MB) | Size (MiB) | Sampling Seed |
+|---|---:|---:|---:|---:|---|
+| `small.csv` | 7 | 951,838 bytes | 0.9518 MB | 0.9077 MiB | 49 (`42 + 7`) |
+| `medium.csv` | 14 | 2,356,176 bytes | 2.3562 MB | 2.2470 MiB | 56 (`42 + 14`) |
+| `large.csv` | 21 | 3,161,849 bytes | 3.1618 MB | 3.0154 MiB | 63 (`42 + 21`) |
 
-To regenerate the inventory:
+> **Definitions**:
+> - $1\text{ MB} = 1,000,000\text{ bytes}$
+> - $1\text{ MiB} = 1,048,576\text{ bytes}$
+
+---
+
+## 3. Pre-Building k6 Payloads
+
+To eliminate client-side JavaScript encoding overhead during benchmark execution, payloads are pre-built into in-memory binary format:
+```bash
+python experiment/k6/prepare_payloads.py
+```
+
+Outputs generated inside `experiment/k6/payloads/`:
+- `small_payload.json` / `small_multipart.bin`
+- `medium_payload.json` / `medium_multipart.bin`
+- `large_payload.json` / `large_multipart.bin`
+
+Both REST and gRPC use identical image bytes from these pre-built payloads.
+
+---
+
+## 4. Manifest Regeneration
+
+To regenerate the inventory from `Vehicles/`:
 ```bash
 python experiment/scripts/generate_inventory.py
 ```
 
-To regenerate the experimental manifests:
+To deterministically re-sample experimental manifests:
 ```bash
 python experiment/scripts/generate_manifests.py
 ```

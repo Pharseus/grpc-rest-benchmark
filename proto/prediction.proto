@@ -27,6 +27,9 @@ message DiagnosticTiming {
     double preprocessing_ms = 1;
     double inference_ms = 2;
     double total_ms = 3;
+    double adapter_input_materialization_ms = 4;
+    double queue_wait_ms = 5;
+    double handler_processing_ms = 6;
 }
 
 // Response returned by the AI service and forwarded by the Gateway.

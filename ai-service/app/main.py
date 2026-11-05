@@ -5,7 +5,7 @@ from fastapi import FastAPI
 import uvicorn
 
 from app.config import settings
-from app.inference import model_manager
+from app.inference import model_manager, inference_scheduler
 from app.grpc import create_grpc_server
 from app.rest import router as rest_router
 
@@ -25,7 +25,11 @@ async def lifespan(app: FastAPI):
     # 1. Initialize model, processor, and execute deterministic warm-up
     model_manager.initialize()
 
-    # 2. Start gRPC Server
+    # 2. Start Shared Inference Scheduler
+    logger.info("Starting Shared Inference Scheduler...")
+    inference_scheduler.start()
+
+    # 3. Start gRPC Server
     logger.info(f"Starting gRPC server on 0.0.0.0:{settings.AI_GRPC_PORT}...")
     grpc_server = create_grpc_server(port=settings.AI_GRPC_PORT)
     grpc_server.start()
@@ -38,6 +42,10 @@ async def lifespan(app: FastAPI):
         logger.info("Stopping gRPC server...")
         grpc_server.stop(grace=5)
         logger.info("gRPC server stopped.")
+    
+    logger.info("Stopping Shared Inference Scheduler...")
+    inference_scheduler.stop()
+    logger.info("Shared Inference Scheduler stopped.")
 
 app = FastAPI(
     title="AI Inference Service",

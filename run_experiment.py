@@ -12,13 +12,14 @@ Experimental Matrix:
 - Concurrency: 5, 10, 20 Virtual Users (VUs)
 = 18 total conditions
 
-Key Optimizations:
-1. One-Command Execution: Automatically checks dependencies, prepares manifests,
-   verifies/starts microservices, executes benchmarks, and generates charts.
-2. 30s Cooldown & GC Pause: Between scenarios, a 30s pause ensures Go and Python
-   garbage collectors reclaim heap memory and TCP connections drain cleanly.
-3. Warm-Up Request: 1 synthetic request per condition before measurement.
-4. Deferred Chart Generation: All charts and reports are created once at the very end.
+Key Features & Enhancements:
+1. Run Isolation: Automatically executes into a unique run directory (results/runs/<run_id>/),
+   protecting historical benchmark results from being overwritten.
+2. Comprehensive Logging: Captures run-level (run.log) and condition-level logs (k6.log,
+   resource_monitor.log, tshark.log, docker logs on failure) with return codes.
+3. Reproducibility Metadata: Generates run_metadata.json with Git commit, env, and checksums.
+4. Artifact Validation: Emits run_summary.json verifying completeness of all 18 conditions.
+5. Resume Safety: Supports --resume strictly within the designated run directory.
 """
 
 import sys
@@ -30,6 +31,8 @@ import subprocess
 import shutil
 import urllib.request
 import csv
+import json
+from datetime import datetime, timezone
 from pathlib import Path
 
 if hasattr(sys.stdout, "reconfigure"):
@@ -44,25 +47,24 @@ EXPERIMENT_DIR = PROJECT_ROOT / "experiment"
 K6_DIR = EXPERIMENT_DIR / "k6"
 SCRIPTS_DIR = EXPERIMENT_DIR / "scripts"
 RESULTS_DIR = PROJECT_ROOT / "results"
-K6_RESULTS_DIR = RESULTS_DIR / "k6"
-SUMMARY_CSV = K6_RESULTS_DIR / "processed" / "k6_benchmark_matrix_summary.csv"
-REPORT_MD = K6_RESULTS_DIR / "processed" / "k6_final_benchmark_report.md"
-CHARTS_DIR = K6_RESULTS_DIR / "charts"
 
 
-def print_banner():
-    banner = """
+def print_banner(run_id: str, run_dir: Path):
+    banner = f"""
 ================================================================================
 LOCAL BENCHMARK ORCHESTRATOR -- REST vs gRPC (Grafana k6)
 Undergraduate Thesis: High-Speed AI Communication in Microservices
 ================================================================================
+Run ID            : {run_id}
+Output Directory  : {run_dir}
 Tuning Parameters:
   - Protocols       : REST (HTTP/1.1) vs gRPC (HTTP/2)
   - Concurrency     : 5, 10, 20 Virtual Users (VUs)
   - Payload Sizes   : Small (~1 MB), Medium (~2 MB), Large (~3 MB)
   - Matrix Size     : 18 Total Conditions
-  - Cooldown Pause  : 30 Seconds (GC Heap Reclamation & Connection Drain)
-  - Chart Generation: Deferred (Executed once at the very end)
+  - Cooldown Pause  : 30 Seconds (Stabilization Interval)
+  - Logging         : Run-level (run.log) & Condition-level (logs/<cond_id>/)
+  - Run Isolation   : Enabled (Historical results protected)
 ================================================================================
 """
     print(banner)
@@ -87,13 +89,17 @@ def find_k6_binary() -> str:
     return ""
 
 
-def check_service_ready(url: str = "http://localhost:8000/ready", timeout_sec: int = 3) -> bool:
-    try:
-        req = urllib.request.Request(url)
-        with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
-            return resp.status == 200
-    except Exception:
-        return False
+def check_service_ready(url: str = "http://127.0.0.1:8000/ready", timeout_sec: int = 3) -> bool:
+    targets = [url, "http://localhost:8000/ready"]
+    for target in targets:
+        try:
+            req = urllib.request.Request(target)
+            with urllib.request.urlopen(req, timeout=timeout_sec) as resp:
+                if resp.status == 200:
+                    return True
+        except Exception:
+            continue
+    return False
 
 
 def ensure_manifests_and_payloads():
@@ -122,7 +128,7 @@ def ensure_manifests_and_payloads():
 
 def ensure_services_running(auto_start: bool = True) -> bool:
     """Checks if Gateway & AI Service are online. Starts them via Docker Compose if offline."""
-    print("Step 2/4: Verifying Microservice Status (http://localhost:8000/ready)...")
+    print("Step 2/4: Verifying Microservice Status (http://127.0.0.1:8000/ready)...")
     if check_service_ready():
         print("  [OK] Gateway and AI Service are online and READY.\n")
         return False
@@ -139,8 +145,8 @@ def ensure_services_running(auto_start: bool = True) -> bool:
         try:
             print("  -> Launching via WSL Docker Compose...")
             wsl_path = re.sub(r"^([a-zA-Z]):", lambda m: f"/mnt/{m.group(1).lower()}", PROJECT_ROOT.as_posix())
-            wsl_cmd = f"cd '{wsl_path}' && docker compose up -d"
-            res = subprocess.run(["wsl", "-d", "Arch", "bash", "-c", wsl_cmd], capture_output=True, text=True)
+            wsl_cmd = f"cd '{wsl_path}' && docker compose up -d --build"
+            res = subprocess.run(["wsl", "bash", "-c", wsl_cmd], capture_output=True, text=True)
             if res.returncode == 0:
                 started = True
         except Exception as e:
@@ -150,7 +156,7 @@ def ensure_services_running(auto_start: bool = True) -> bool:
     if not started and shutil.which("docker"):
         try:
             print("  -> Launching via native Docker Compose...")
-            res = subprocess.run(["docker", "compose", "up", "-d"], cwd=PROJECT_ROOT, capture_output=True, text=True)
+            res = subprocess.run(["docker", "compose", "up", "-d", "--build"], cwd=PROJECT_ROOT, capture_output=True, text=True)
             if res.returncode == 0:
                 started = True
         except Exception as e:
@@ -173,8 +179,15 @@ def ensure_services_running(auto_start: bool = True) -> bool:
     return False
 
 
-def run_benchmarks(k6_bin: str, requests: int, cooldown: int, resume: bool):
-    """Executes the full 18-condition benchmark matrix via run_k6_matrix.py."""
+def run_benchmarks(
+    k6_bin: str,
+    requests: int,
+    cooldown: int,
+    resume: bool,
+    run_dir: Path,
+    run_id: str
+):
+    """Executes the full 18-condition benchmark matrix via run_k6_matrix.py with run isolation."""
     print("Step 3/4: Executing Benchmark Matrix (18 Conditions)...")
     cmd = [
         sys.executable,
@@ -182,6 +195,8 @@ def run_benchmarks(k6_bin: str, requests: int, cooldown: int, resume: bool):
         "--requests", str(requests),
         "--cooldown", str(cooldown),
         "--k6-bin", k6_bin,
+        "--output-dir", str(run_dir),
+        "--run-id", run_id,
     ]
     if resume:
         cmd.append("--resume")
@@ -191,15 +206,15 @@ def run_benchmarks(k6_bin: str, requests: int, cooldown: int, resume: bool):
         print(f"\n[WARNING] Benchmark runner exited with code {proc.returncode}")
 
 
-def print_summary_table():
-    """Prints a neat ASCII summary table of the benchmark results."""
+def print_summary_table(summary_csv: Path, report_md: Path, charts_dir: Path, run_summary_json: Path):
+    """Prints a neat ASCII summary table of the benchmark results from the isolated run directory."""
     print("\nStep 4/4: Presenting Results...")
-    if not SUMMARY_CSV.exists():
-        print("  [!] Summary CSV not found. Benchmark may have been interrupted.")
+    if not summary_csv.exists():
+        print(f"  [!] Summary CSV not found at {summary_csv}. Benchmark may have been interrupted.")
         return
 
     try:
-        with open(SUMMARY_CSV, mode="r", encoding="utf-8") as f:
+        with open(summary_csv, mode="r", encoding="utf-8") as f:
             reader = csv.DictReader(f)
             rows = list(reader)
 
@@ -219,14 +234,15 @@ def print_summary_table():
             net_t = r.get("mean_network_transit_ms", "-")
             proc_t = r.get("mean_processing_ms", "-")
             thru = r.get("throughput_req_sec", "0")
-            gw_cpu = r.get("gateway_peak_cpu_percent", r.get("peak_cpu_percent", "0"))
-            ai_cpu = r.get("ai_peak_cpu_percent", r.get("peak_cpu_percent", "0"))
+            gw_cpu = r.get("gateway_peak_cpu_percent", r.get("peak_cpu_percent", "-")) or "-"
+            ai_cpu = r.get("ai_peak_cpu_percent", r.get("peak_cpu_percent", "-")) or "-"
             print(f"{cid:<22} | {proto:<5} | {payload:<7} | {vu:<3} | {lat:<8} | {net_t:<10} | {proc_t:<10} | {thru:<7} | {gw_cpu:<7} | {ai_cpu:<7}")
         print("=" * 115)
 
-        print(f"[REPORT] Detailed Markdown Report : {REPORT_MD}")
-        print(f"[CHARTS] Visual Comparison Charts : {CHARTS_DIR}")
-        print(f"[DATA]   Summary CSV              : {SUMMARY_CSV}")
+        print(f"[SUMMARY] Run Summary JSON        : {run_summary_json}")
+        print(f"[REPORT]  Detailed Markdown Report: {report_md}")
+        print(f"[CHARTS]  Visual Comparison Charts: {charts_dir}")
+        print(f"[DATA]    Summary CSV             : {summary_csv}")
         print("=" * 90 + "\n")
     except Exception as e:
         print(f"Failed to display summary table: {e}")
@@ -234,16 +250,27 @@ def print_summary_table():
 
 def main():
     parser = argparse.ArgumentParser(
-        description="Single-terminal local benchmark orchestrator for REST vs gRPC microservices."
+        description="Single-terminal local benchmark orchestrator for REST vs gRPC microservices with Run Isolation."
     )
     parser.add_argument("--requests", type=int, default=10, help="Base target requests per condition (default: 10)")
     parser.add_argument("--cooldown", type=int, default=30, help="Cooldown pause in seconds (default: 30)")
-    parser.add_argument("--resume", action="store_true", help="Resume and skip previously completed conditions")
+    parser.add_argument("--resume", action="store_true", help="Resume and skip previously completed conditions in selected run")
     parser.add_argument("--no-auto-start", action="store_true", help="Do not attempt to auto-start Docker services")
     parser.add_argument("--k6-bin", default="", help="Custom path to k6 binary")
+    parser.add_argument("--output-dir", default="", help="Custom run output directory (default: results/runs/<run_id>)")
+    parser.add_argument("--run-id", default="", help="Custom identifier for benchmark run")
     args = parser.parse_args()
 
-    print_banner()
+    # Determine unique run ID and output directory
+    if args.output_dir:
+        run_dir = Path(args.output_dir).resolve()
+        run_id = args.run_id or run_dir.name
+    else:
+        now_str = datetime.now(timezone.utc).strftime("%Y%m%d_%H%M%S")
+        run_id = args.run_id or f"run_{now_str}"
+        run_dir = (RESULTS_DIR / "runs" / run_id).resolve()
+
+    print_banner(run_id, run_dir)
 
     # 1. Locate k6
     k6_bin = args.k6_bin or find_k6_binary()
@@ -263,10 +290,21 @@ def main():
         sys.exit(1)
 
     # 4. Run benchmarks
-    run_benchmarks(k6_bin, args.requests, args.cooldown, args.resume)
+    run_benchmarks(
+        k6_bin=k6_bin,
+        requests=args.requests,
+        cooldown=args.cooldown,
+        resume=args.resume,
+        run_dir=run_dir,
+        run_id=run_id,
+    )
 
-    # 5. Display summary
-    print_summary_table()
+    # 5. Display summary from isolated run directory
+    summary_csv = run_dir / "k6" / "processed" / "k6_benchmark_matrix_summary.csv"
+    report_md = run_dir / "k6" / "processed" / "k6_final_benchmark_report.md"
+    charts_dir = run_dir / "k6" / "charts"
+    run_summary_json = run_dir / "run_summary.json"
+    print_summary_table(summary_csv, report_md, charts_dir, run_summary_json)
 
 
 if __name__ == "__main__":

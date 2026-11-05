@@ -2,9 +2,9 @@
 generate_manifests.py
 
 Generates deterministic manifests from inventory.csv for experimental payloads:
-- small.csv:  7 images   (~1.0 MB)
-- medium.csv: 33 images  (~5.0 MB)
-- large.csv:  67 images  (~10.0 MB)
+- small.csv:  7 images   (~0.95 MB / 0.91 MiB)
+- medium.csv: 14 images  (~2.36 MB / 2.25 MiB)
+- large.csv:  21 images  (~3.16 MB / 3.02 MiB)
 
 Selection strategy:
 - Fixed random seed (SEED = 42) ensures 100% reproducibility.
@@ -106,21 +106,22 @@ def main():
         write_manifest(output_file, selected)
         
         total_bytes = sum(item["size_bytes"] for item in selected)
-        mb = total_bytes / (1024 * 1024)
-        mib = total_bytes / 1_000_000
+        mib = total_bytes / (1024 * 1024)
+        mb = total_bytes / 1_000_000
         
         summary.append({
             "name": name,
             "images": len(selected),
             "exact_bytes": total_bytes,
             "mb": mb,
+            "mib": mib,
             "path": output_file
         })
         
         print(f"Manifest [{name.upper()}]:")
         print(f"  Images: {len(selected)}")
         print(f"  Exact bytes: {total_bytes:,} bytes")
-        print(f"  Size (MiB): {mb:.2f} MiB (~{mib:.2f} MB)")
+        print(f"  Size: {mb:.4f} MB ({mib:.4f} MiB)")
         print(f"  File: {output_file}\n")
 
 if __name__ == "__main__":

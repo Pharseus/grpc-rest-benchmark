@@ -10,6 +10,11 @@ class Settings(BaseSettings):
     LOG_LEVEL: str = "INFO"
     MODEL_CACHE_DIR: Optional[str] = None
     DEVICE: str = "cpu"
+    
+    # Shared Inference Execution Scheduler Configuration
+    AI_INFERENCE_WORKERS: int = 1
+    AI_QUEUE_CAPACITY: int = 100
+    AI_GRPC_MAX_WORKERS: int = 50
 
     class Config:
         env_file = ".env"

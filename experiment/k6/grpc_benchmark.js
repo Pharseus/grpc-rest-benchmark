@@ -18,6 +18,10 @@ const payloadItems = new SharedArray('grpc_images_payload', function () {
 // Custom Diagnostic Metrics
 const serverPrepTime = new Trend('server_preprocessing_ms');
 const serverInfTime = new Trend('server_inference_ms');
+const serverMatTime = new Trend('server_adapter_materialization_ms');
+const serverDeserTime = new Trend('server_deserialization_ms'); // Symmetrical diagnostic Trend
+const serverQueueTime = new Trend('server_queue_wait_ms');
+const serverHandlerTime = new Trend('server_handler_processing_ms');
 const serverTotalTime = new Trend('server_total_ms');
 const successfulRequests = new Counter('successful_requests');
 
@@ -101,9 +105,28 @@ export default function () {
   successfulRequests.add(1);
   if (response.message && response.message.timing) {
     const t = response.message.timing;
-    serverPrepTime.add(Number(t.preprocessingMs || t.preprocessing_ms || 0));
-    serverInfTime.add(Number(t.inferenceMs || t.inference_ms || 0));
-    serverTotalTime.add(Number(t.totalMs || t.total_ms || 0));
+    const prepVal = t.preprocessingMs !== undefined ? t.preprocessingMs : t.preprocessing_ms;
+    if (prepVal !== undefined) serverPrepTime.add(Number(prepVal));
+
+    const infVal = t.inferenceMs !== undefined ? t.inferenceMs : t.inference_ms;
+    if (infVal !== undefined) serverInfTime.add(Number(infVal));
+
+    const matVal = t.adapterInputMaterializationMs !== undefined ? t.adapterInputMaterializationMs : t.adapter_input_materialization_ms;
+    if (matVal !== undefined) {
+      serverMatTime.add(Number(matVal));
+      serverDeserTime.add(Number(matVal));
+    }
+
+    const queueVal = t.queueWaitMs !== undefined ? t.queueWaitMs : t.queue_wait_ms;
+    if (queueVal !== undefined) serverQueueTime.add(Number(queueVal));
+
+    const handlerVal = t.handlerProcessingMs !== undefined ? t.handlerProcessingMs : t.handler_processing_ms;
+    if (handlerVal !== undefined) {
+      serverHandlerTime.add(Number(handlerVal));
+    }
+
+    const totalVal = handlerVal !== undefined ? handlerVal : (t.totalMs !== undefined ? t.totalMs : t.total_ms);
+    if (totalVal !== undefined) serverTotalTime.add(Number(totalVal));
   }
 }
 

@@ -142,6 +142,7 @@ def get_system_stats(containers):
 def main():
     parser = argparse.ArgumentParser(description="Monitor Docker container resource utilization.")
     parser.add_argument("--output", default="pilot_resources.csv", help="Output filename inside results/resources/")
+    parser.add_argument("--output-dir", default="", help="Custom output directory for resource CSV")
     parser.add_argument("--interval", type=float, default=1.0, help="Sampling interval in seconds (default: 1.0)")
     parser.add_argument("--duration", type=int, default=0, help="Max duration in seconds (0 = run until stopped)")
     parser.add_argument("--stop-file", default="", help="Path to a stop flag file")
@@ -149,7 +150,10 @@ def main():
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parent.parent.parent
-    output_dir = project_root / "results" / "resources"
+    if args.output_dir:
+        output_dir = Path(args.output_dir)
+    else:
+        output_dir = project_root / "results" / "resources"
     output_dir.mkdir(parents=True, exist_ok=True)
     output_file = output_dir / args.output
     stop_file_path = Path(args.stop_file) if args.stop_file else None

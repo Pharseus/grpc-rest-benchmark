@@ -1,12 +1,8 @@
 """
-run_full_benchmark.py
+run_full_benchmark.py (Legacy Phase 4 Runner - Superseded by experiment/k6/run_k6_matrix.py)
 
-Phase 4 Full Experimental Matrix Orchestrator.
-Systematically executes the 18 experimental conditions:
-  2 Protocols (REST, gRPC)
-  x 3 Payloads (Small 10 img, Medium 50 img, Large 100 img)
-  x 3 Concurrency levels (10, 50, 100 virtual users)
-  = 18 conditions.
+This script is preserved for historical reference. The authoritative experimental matrix
+is executed using Grafana k6 via `run_experiment.py` or `experiment/k6/run_k6_matrix.py`.
 
 For every condition:
 - Records dedicated Docker container CPU and Memory metrics

@@ -52,7 +52,10 @@ function getMultipartPayload() {
 // Custom Diagnostic Metrics
 const serverPrepTime = new Trend('server_preprocessing_ms');
 const serverInfTime = new Trend('server_inference_ms');
-const serverDeserTime = new Trend('server_deserialization_ms');
+const serverMatTime = new Trend('server_adapter_materialization_ms');
+const serverDeserTime = new Trend('server_deserialization_ms'); // Backward-compatible alias
+const serverQueueTime = new Trend('server_queue_wait_ms');
+const serverHandlerTime = new Trend('server_handler_processing_ms');
 const serverTotalTime = new Trend('server_total_ms');
 const successfulRequests = new Counter('successful_requests');
 
@@ -104,12 +107,23 @@ export default function () {
 
   successfulRequests.add(1);
   if (parsed && parsed.timing) {
-    serverPrepTime.add(parsed.timing.preprocessing_ms || 0);
-    serverInfTime.add(parsed.timing.inference_ms || 0);
-    if (parsed.timing.deserialization_ms !== undefined) {
-      serverDeserTime.add(parsed.timing.deserialization_ms || 0);
+    const t = parsed.timing;
+    if (t.preprocessing_ms !== undefined) serverPrepTime.add(Number(t.preprocessing_ms));
+    if (t.inference_ms !== undefined) serverInfTime.add(Number(t.inference_ms));
+    
+    const matVal = t.adapter_input_materialization_ms !== undefined ? t.adapter_input_materialization_ms : t.deserialization_ms;
+    if (matVal !== undefined) {
+      serverMatTime.add(Number(matVal));
+      serverDeserTime.add(Number(matVal));
     }
-    serverTotalTime.add(parsed.timing.server_processing_ms || parsed.timing.total_ms || 0);
+    
+    if (t.queue_wait_ms !== undefined) serverQueueTime.add(Number(t.queue_wait_ms));
+    
+    const handlerVal = t.handler_processing_ms !== undefined ? t.handler_processing_ms : t.server_processing_ms;
+    if (handlerVal !== undefined) {
+      serverHandlerTime.add(Number(handlerVal));
+    }
+    serverTotalTime.add(Number(handlerVal !== undefined ? handlerVal : t.total_ms || 0));
   }
 }
 
