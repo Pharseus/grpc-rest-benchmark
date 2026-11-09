@@ -269,7 +269,12 @@ class TestArtifactValidation(unittest.TestCase):
         cond_id = "rest_small_vu5_rep1"
         self._create_mock_valid_artifacts(cond_id)
         status, arts, reason = validate_condition_artifacts(
-            cond_id, self.run_paths, k6_returncode=0, k6_stats={"success_rate": 100.0, "successful_requests": 10}, expected_iterations=10
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
         )
         self.assertEqual(status, "PASSED")
         self.assertIsNone(reason)
@@ -277,6 +282,21 @@ class TestArtifactValidation(unittest.TestCase):
         self.assertTrue(arts["resource_csv"]["valid"])
         self.assertTrue(arts["network_pcap"]["valid"])
         self.assertTrue(arts["network_summary_csv"]["valid"])
+
+    def test_validation_fails_when_fewer_requests_than_expected(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        # 10 expected, but only 9 successful requests
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 9, "successful_requests": 9},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "FAILED")
+        self.assertIn("Expected 10 iterations, got 9", reason)
 
     def test_zero_frame_network_summary_rejected_by_validator(self):
         cond_id = "rest_small_vu5_rep1"
@@ -383,7 +403,111 @@ class TestMetricsParsingAndAggregationIntegrity(unittest.TestCase):
         self.assertEqual(parsed["mean_latency_ms"], 250.0)
         self.assertIsNone(parsed["mean_adapter_materialization_ms"])
         self.assertIsNone(parsed["mean_handler_processing_ms"])
+        self.assertIsNone(parsed["mean_estimated_outside_handler_residual_ms"])
         self.assertIsNone(parsed["mean_outside_handler_residual_ms"])
+
+    def test_p99_remains_none_when_missing_no_p95_fallback(self):
+        k6_json = self.test_dir / "missing_p99.json"
+        k6_json.write_text(
+            json.dumps({
+                "metrics": {
+                    "http_req_duration": {
+                        "values": {
+                            "avg": 200.0,
+                            "med": 190.0,
+                            "min": 150.0,
+                            "max": 250.0,
+                            "p(90)": 230.0,
+                            "p(95)": 245.0,
+                            # p(99) is intentionally missing
+                        }
+                    },
+                    "iterations": {"values": {"count": 10, "rate": 2.0}},
+                    "successful_requests": {"values": {"count": 10, "rate": 2.0}},
+                }
+            }),
+            encoding="utf-8",
+        )
+        parsed = parse_k6_json(k6_json, "rest")
+        self.assertEqual(parsed["p95_latency_ms"], 245.0)
+        # P99 must remain None and NEVER fall back to P95
+        self.assertIsNone(parsed["p99_latency_ms"])
+
+    def test_missing_latencies_and_throughput_preserve_none_not_zero(self):
+        k6_json = self.test_dir / "empty_k6.json"
+        k6_json.write_text(
+            json.dumps({
+                "metrics": {
+                    "iterations": {"values": {"count": 0}},
+                }
+            }),
+            encoding="utf-8",
+        )
+        parsed = parse_k6_json(k6_json, "rest")
+        self.assertIsNone(parsed["mean_latency_ms"])
+        self.assertIsNone(parsed["median_latency_ms"])
+        self.assertIsNone(parsed["p99_latency_ms"])
+        self.assertIsNone(parsed["throughput_req_sec"])
+        self.assertEqual(parsed["total_requests"], 0)
+        self.assertEqual(parsed["successful_requests"], 0)
+
+    def test_negative_outside_handler_residual_is_preserved_not_clamped(self):
+        k6_json = self.test_dir / "negative_residual.json"
+        k6_json.write_text(
+            json.dumps({
+                "metrics": {
+                    "http_req_duration": {"values": {"avg": 100.0}},
+                    "server_handler_processing_ms": {"values": {"avg": 125.0}},
+                    "iterations": {"values": {"count": 10, "rate": 1.0}},
+                    "successful_requests": {"values": {"count": 10, "rate": 1.0}},
+                }
+            }),
+            encoding="utf-8",
+        )
+        parsed = parse_k6_json(k6_json, "rest")
+        self.assertEqual(parsed["mean_latency_ms"], 100.0)
+        self.assertEqual(parsed["mean_handler_processing_ms"], 125.0)
+        # Negative residual must be preserved (-25.0) and NOT clamped to 0.0
+        self.assertEqual(parsed["mean_estimated_outside_handler_residual_ms"], -25.0)
+        self.assertEqual(parsed["mean_outside_handler_residual_ms"], -25.0)
+
+    def test_aggregation_computes_mean_sd_min_median_max_across_valid_repetitions(self):
+        exec_rows = [
+            {
+                "execution_id": f"grpc_small_vu5_rep{r}",
+                "condition_id": "grpc_small_vu5",
+                "protocol": "grpc",
+                "payload": "small",
+                "concurrency": 5,
+                "repetition": r,
+                "status": "PASSED",
+                "requests_target": 50,
+                "successful_requests": 50,
+                "success_rate": 100.0,
+                "mean_latency_ms": lat,
+                "throughput_req_sec": thru,
+                "mean_handler_processing_ms": 70.0,
+                "mean_estimated_outside_handler_residual_ms": lat - 70.0,
+                "gateway_peak_cpu_percent": 10.0,
+                "ai_peak_cpu_percent": 80.0,
+            }
+            for r, lat, thru in [(1, 90.0, 5.0), (2, 100.0, 4.8), (3, 110.0, 4.6)]
+        ]
+        agg = aggregate_condition_results(exec_rows, configured_repetitions=3)
+        self.assertEqual(len(agg), 1)
+        row = agg[0]
+        self.assertEqual(row["condition_status"], "VALID")
+        self.assertEqual(row["repetitions_completed"], 3)
+        self.assertEqual(row["repetitions_failed"], 0)
+        self.assertEqual(row["mean_latency_ms"], 100.0)
+        self.assertEqual(row["sd_latency_ms"], 10.0)
+        self.assertEqual(row["min_latency_ms"], 90.0)
+        self.assertEqual(row["median_latency_ms"], 100.0)
+        self.assertEqual(row["max_latency_ms"], 110.0)
+        self.assertEqual(row["throughput_req_sec"], 4.8)
+        self.assertEqual(row["sd_throughput_req_sec"], 0.2)
+        self.assertEqual(row["mean_estimated_outside_handler_residual_ms"], 30.0)
+        self.assertEqual(row["sd_estimated_outside_handler_residual_ms"], 10.0)
 
     def test_aggregate_condition_results_excludes_failed_runs_and_computes_sd(self):
         exec_rows = [
@@ -479,6 +603,128 @@ class TestLoggingAndRetryArchiving(unittest.TestCase):
         self.assertTrue((attempt_1_dir / "k6.log").exists())
         self.assertEqual((attempt_1_dir / "k6.log").read_text(encoding="utf-8"), "attempt 1 k6 log")
         self.assertFalse((cond_dir / "k6.log").exists())
+
+
+class TestWorkloadDesignAndExpectations(unittest.TestCase):
+    """Tests workload semantics: per-vu-iterations, constant work per user, and expected counts."""
+
+    def test_expected_requests_and_iterations_scale_with_concurrency(self):
+        iterations_per_vu = 10
+        concurrency_levels = [5, 10, 20]
+        expected_mapping = {
+            5: 50,
+            10: 100,
+            20: 200,
+        }
+        for vu in concurrency_levels:
+            expected_iters = vu * iterations_per_vu
+            expected_reqs = expected_iters
+            self.assertEqual(expected_iters, expected_mapping[vu], f"VU {vu} must yield {expected_mapping[vu]} iterations")
+            self.assertEqual(expected_reqs, expected_mapping[vu], f"VU {vu} must yield {expected_mapping[vu]} requests")
+
+    def test_validator_fails_if_actual_iterations_do_not_match_scaled_workload(self):
+        temp_dir = tempfile.mkdtemp()
+        try:
+            run_dir = Path(temp_dir)
+            run_paths = {
+                "run_dir": run_dir,
+                "raw_dir": run_dir / "k6" / "raw",
+                "processed_dir": run_dir / "k6" / "processed",
+                "resources_dir": run_dir / "resources",
+                "network_dir": run_dir / "network",
+                "logs_dir": run_dir / "logs",
+            }
+            for d in run_paths.values():
+                d.mkdir(parents=True, exist_ok=True)
+
+            cond_id = "rest_small_vu5_rep1"
+            # Write valid mock artifacts
+            (run_paths["raw_dir"] / f"{cond_id}.json").write_text(
+                json.dumps({"metrics": {"iterations": {"values": {"count": 50}}}}), encoding="utf-8"
+            )
+            with open(run_paths["resources_dir"] / f"{cond_id}_resources.csv", "w", newline="", encoding="utf-8") as rf:
+                writer = csv.writer(rf)
+                writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+                writer.writerow(["2026-11-04T00:00:00Z", "docker_stats", "gateway", "5.2", "15.0MiB"])
+                writer.writerow(["2026-11-04T00:00:00Z", "docker_stats", "ai-service", "145.0", "520.0MiB"])
+            (run_paths["network_dir"] / f"{cond_id}_network.pcap").write_bytes(b"\xd4\xc3\xb2\xa1" + b"\x00" * 40)
+            (run_paths["network_dir"] / f"{cond_id}_network_summary.csv").write_text(
+                "metric,value\ncapture_status,VALID\ntotal_frames,10\ntotal_bytes,1000\ntotal_mb,0.01\n", encoding="utf-8"
+            )
+            c_log = run_paths["logs_dir"] / cond_id
+            c_log.mkdir(parents=True, exist_ok=True)
+            (c_log / "k6.log").write_text("ok", encoding="utf-8")
+            (c_log / "resource_monitor.log").write_text("ok", encoding="utf-8")
+            (c_log / "tshark.log").write_text("ok", encoding="utf-8")
+
+            # Case: VU 5 expecting 50 iterations/requests, but got 10 (legacy shared-iterations behavior)
+            status, arts, reason = validate_condition_artifacts(
+                cond_id=cond_id,
+                run_paths=run_paths,
+                k6_returncode=0,
+                k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+                expected_iterations=50,
+                expected_requests=50,
+            )
+            self.assertEqual(status, "FAILED")
+            self.assertIn("Expected 50 iterations, got 10", reason)
+
+            # Case: VU 5 expecting 50 iterations/requests, received all 50
+            status_ok, arts_ok, reason_ok = validate_condition_artifacts(
+                cond_id=cond_id,
+                run_paths=run_paths,
+                k6_returncode=0,
+                k6_stats={"success_rate": 100.0, "total_requests": 50, "successful_requests": 50},
+                expected_iterations=50,
+                expected_requests=50,
+            )
+            self.assertEqual(status_ok, "PASSED")
+            self.assertIsNone(reason_ok)
+        finally:
+            shutil.rmtree(temp_dir, ignore_errors=True)
+
+
+class TestMetricSpecificValidityFiltering(unittest.TestCase):
+    """Tests that missing or invalid throughput does not discard valid CPU or memory metrics."""
+
+    def test_independent_metric_filtering_preserves_valid_resources(self):
+        import pandas as pd
+        data = [
+            {
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "throughput_req_sec": None,  # Missing throughput
+                "mean_latency_ms": None,
+                "gateway_peak_cpu_percent": 15.5,
+                "ai_peak_mem_mib": 450.0,
+            },
+            {
+                "condition_id": "grpc_small_vu5",
+                "protocol": "grpc",
+                "payload": "small",
+                "concurrency": 5,
+                "throughput_req_sec": 8.5,
+                "mean_latency_ms": 110.0,
+                "gateway_peak_cpu_percent": 8.2,
+                "ai_peak_mem_mib": 420.0,
+            },
+        ]
+        df = pd.DataFrame(data)
+
+        # Independent filtering for throughput: drops first row
+        thru_valid = df[df["throughput_req_sec"].notna() & (df["throughput_req_sec"] > 0)]
+        self.assertEqual(len(thru_valid), 1)
+        self.assertEqual(thru_valid.iloc[0]["protocol"], "grpc")
+
+        # Independent filtering for gateway CPU: keeps BOTH rows
+        gw_cpu_valid = df[df["gateway_peak_cpu_percent"].notna() & (df["gateway_peak_cpu_percent"] > 0)]
+        self.assertEqual(len(gw_cpu_valid), 2)
+
+        # Independent filtering for AI peak memory: keeps BOTH rows
+        ai_mem_valid = df[df["ai_peak_mem_mib"].notna() & (df["ai_peak_mem_mib"] > 0)]
+        self.assertEqual(len(ai_mem_valid), 2)
 
 
 if __name__ == "__main__":

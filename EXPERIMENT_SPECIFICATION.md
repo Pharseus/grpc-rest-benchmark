@@ -59,16 +59,28 @@ The exact same manifest and original image bytes are used for both protocols (`s
 
 | Parameter | Values |
 |---|---|
-| Virtual Users | 5, 10, 20 |
-| Payload size | 1 MB, 2 MB, 3 MB |
+| Protocols | REST (HTTP/1.1 multipart/form-data) and gRPC (HTTP/2 Protocol Buffers) |
+| Payload size | Small (1 MB), Medium (2 MB), Large (3 MB) |
+| Virtual Users (VUs) | 5, 10, 20 |
+| Workload Executor | `per-vu-iterations` |
+| Iterations per VU | 10 |
+| Requests per execution | 50 (VU 5), 100 (VU 10), 200 (VU 20) |
 | Repetitions | 3 |
-| Load testing tool | k6 |
+| Load testing tool | Grafana k6 |
 
-There are nine workload combinations for each protocol.
+There are 18 unique condition combinations (2 protocols × 3 payload sizes × 3 VU levels).
 
 Total executions:
 
-`2 protocols × 3 VU levels × 3 payload sizes × 3 repetitions = 54 executions`
+`2 protocols × 3 payload sizes × 3 VU levels × 3 repetitions = 54 executions`
+
+**Workload Model Semantics:**
+Each Virtual User executes exactly 10 sequential iterations, issuing exactly one benchmark request per iteration. This simulates an increasing concurrent user load while keeping the workload per user constant (10 requests per VU). Consequently, total requests scale directly with concurrency:
+- 5 VUs: $5 \times 10 = 50$ requests
+- 10 VUs: $10 \times 10 = 100$ requests
+- 20 VUs: $20 \times 10 = 200$ requests
+
+This design does not fix total request count across concurrency levels; total requests intentionally increase with VU. Both REST and gRPC execute identical workload semantics. For gRPC, each VU maintains a persistent connection across its 10 iterations, isolated from other VUs, and closes the connection cleanly upon completing its workload.
 
 ### 3.3 Repetition Strategy
 
@@ -152,7 +164,7 @@ The analysis must distinguish between:
 
 The same capture scope and filtering rules must be applied to both protocols.
 
-### 6.6 Application-Level Processing Timing
+### 6.6 Application-Level Processing Timing and Residual Overhead
 
 The application instrumentation records the following timing fields:
 
@@ -168,7 +180,20 @@ REST-specific aliases include:
 - `deserialization_ms`
 - `server_processing_ms`
 
-These measurements are used to understand the internal processing path. Their definitions and boundaries must be verified against the actual code before interpreting them.
+These measurements are used to understand the internal processing path. Their definitions and boundaries are verified against the actual code before interpreting them.
+
+#### Estimated Outside-Handler Residual (`mean_estimated_outside_handler_residual_ms`)
+The residual is calculated as:
+$$\text{mean\_estimated\_outside\_handler\_residual\_ms} = \text{mean\_latency\_ms} - \text{mean\_handler\_processing\_ms}$$
+This metric represents the time spent outside the measured AI service handler boundary. It includes:
+1. Low-level wire serialization, socket reading/writing, and framing (ASGI/Starlette for REST, gRPC C-core wire handling for gRPC).
+2. Go Gateway reverse proxy forwarding, connection pooling, and payload streaming.
+3. Operating system socket buffers and Docker bridge virtual network transit.
+
+**Measurement Integrity Rules for Residuals:**
+- The residual must **never** be labeled as "pure network latency" because it encompasses gateway processing, framework overhead, serialization, buffering, and scheduling latency.
+- Negative residuals must **never** be silently clamped to zero (`0.0`). A negative residual indicates an anomaly (e.g. clock drift or mismatched timing records) and is preserved as an anomaly or logged as a measurement-integrity warning.
+- Legacy aliases (`mean_outside_handler_residual_ms` and `mean_network_transit_ms`) are retained solely for backward compatibility with older result schemas.
 
 TCP RTT obtained from packet capture must not be treated as equivalent to client-observed response time or pure application processing time.
 
@@ -231,7 +256,7 @@ Three repetitions provide limited information about variability. The study shoul
 
 The following details have been verified against the current implementation:
 
-- [x] Exact k6 test duration and request execution model: Fixed-iteration closed-model workload (`per-vu-iterations`: VU 5 = 10 requests, VU 10 = 10 requests, VU 20 = 20 requests; maxTimeout = 30m).
+- [x] Exact k6 test duration and request execution model: Closed-model workload with constant work per user (`per-vu-iterations`: 10 iterations per VU -> VU 5 = 50 requests, VU 10 = 100 requests, VU 20 = 200 requests; maxTimeout = 30m).
 - [x] Ramp-up and warm-up configuration: 1 isolated warm-up request per execution validated before monitors start; execution marked `FAILED` and halted if warm-up fails.
 - [x] Exact REST request body format and gRPC message structure: Pre-built `multipart/form-data` binary (`*_multipart.bin`) vs Protobuf `PredictionRequest` (`*_payload.json`).
 - [x] Payload generation and byte-size verification: Deterministic Meet-in-the-Middle subset-sum selection (`SEED = 42`) achieving exact `1,000,000` B (8 images), `2,000,000` B (14 images), and `3,000,000` B (20 images) across all 7 categories (`0.000000%` deviation).
@@ -239,8 +264,8 @@ The following details have been verified against the current implementation:
 - [x] Cooldown procedure between independent repetitions: 30-second stabilization cooldown (`--cooldown 30`) after background monitors flush and terminate.
 - [x] CPU and memory monitoring method and sampling interval: Direct `docker stats` polling (`~0.5s` interval) recording container IDs, separated Gateway & AI Service CPU/memory, and combined totals without host `psutil` fallback (`--ready-file` synchronized).
 - [x] Network capture scope, filters, and byte-counting method: TShark capture on Docker bridge interface with BPF port filter (`tcp port 8000 or tcp port 8001` for REST, `tcp port 50050 or tcp port 50051` for gRPC), synchronized via `--ready-file`, stopped by targeted `pkill -INT -f`, and strictly validated (`VALID` vs `INVALID_EMPTY` / `PARSE_ERROR`).
-- [x] Definition and calculation of every reported metric: Disjoint component metrics (`adapter_input_materialization_ms`, `queue_wait_ms`, `preprocessing_ms`, `inference_ms`), composite envelopes (`total_ms`, `handler_processing_ms`), and estimated outside-handler residual (`mean_outside_handler_residual_ms`).
-- [x] Error handling and criteria for invalid executions: Missing/failed metrics remain `None` / `UNAVAILABLE`; failed runs are excluded from condition means/SDs without zero-imputation.
+- [x] Definition and calculation of every reported metric: Disjoint component metrics (`adapter_input_materialization_ms`, `queue_wait_ms`, `preprocessing_ms`, `inference_ms`), composite envelopes (`total_ms`, `handler_processing_ms`), and estimated outside-handler residual (`mean_estimated_outside_handler_residual_ms`, unclamped).
+- [x] Error handling and criteria for invalid executions: Missing/failed metrics remain `None` / `UNAVAILABLE`; failed runs are excluded from condition means/SDs without zero-imputation; independent per-metric validity filtering in analysis and charts.
 - [x] Consistent readiness checks before each run: Active HTTP `/ready` verification on Gateway (`:8000`) and AI Service (`:8001`) before warm-up and after cooldown.
 
 **Finalization rule:** Once these items are verified, freeze the experiment configuration. Any subsequent change that affects workload, implementation, or measurement must be documented and evaluated for whether affected experiments need to be repeated.

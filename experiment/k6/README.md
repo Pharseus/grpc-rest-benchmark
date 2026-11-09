@@ -73,11 +73,11 @@ k6 run --quiet --env VUS=1 --env ITERATIONS=1 experiment/k6/grpc_benchmark.js
 
 ### 4.3 Orchestrated Matrix Execution (54 Runs = 18 Conditions × 3 Repetitions)
 ```bash
-python experiment/k6/run_k6_matrix.py --run-id final_experiment_54runs --requests 10 --cooldown 30 --repetitions 3 --execution-order interleaved --order-seed 42
+python experiment/k6/run_k6_matrix.py --run-id final_experiment_54runs --iterations-per-vu 10 --cooldown 30 --repetitions 3 --execution-order interleaved --order-seed 42
 ```
 - `--repetitions 3`: Executes 3 independent repetitions per condition (`{proto}_{payload}_vu{conc}_rep{rep}`).
 - `--execution-order interleaved --order-seed 42`: Reproducibly interleaves REST and gRPC conditions and alternates protocol-first order across repetitions.
-- `--requests 10`: Base iterations per execution (scaled to `max(requests, conc)`: 10 for VU 5 & VU 10, 20 for VU 20).
+- `--iterations-per-vu 10`: Exactly 10 iterations per VU (`per-vu-iterations` executor), producing 50 requests for VU 5, 100 requests for VU 10, and 200 requests for VU 20.
 - `--cooldown 30`: 30-second stabilization pause between executions, followed by active `/ready` health checks.
 - `--resume`: Skips executions already completed (`COMPLETED`) in an existing run directory.
 

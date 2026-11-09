@@ -468,6 +468,13 @@ With the default `--requests 10`, this results in:
 | 10 | 10 |
 | 20 | 20 |
 
+> **Finalized Update (Workload Model Resolution)**:  
+> The legacy formula `target_iterations = max(args.requests, conc)` under `shared-iterations` distributed total iterations across VUs (e.g. 5 VUs executing 2 iterations each). This has been transitioned to k6's `per-vu-iterations` executor with `--iterations-per-vu 10`:
+> - 5 VUs: $5 \times 10 = 50$ requests
+> - 10 VUs: $10 \times 10 = 100$ requests
+> - 20 VUs: $20 \times 10 = 200$ requests  
+> This ensures constant work per virtual user under increasing concurrency, eliminating shared-iteration confounding while preserving historical result directories intact.
+
 Verify and document this behavior.
 
 Do not silently change request counts because historical results may have been generated using this configuration.

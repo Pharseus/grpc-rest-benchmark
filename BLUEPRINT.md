@@ -406,7 +406,7 @@ CLIENT (k6): http_req_duration / grpc_req_duration (End-to-End Latency)
 - **Independent Repetitions (3)**: `rep1`, `rep2`, `rep3`
 - **Total Executions**: $2 \times 3 \times 3 \times 3 = 54$ independent benchmark runs.
 - **Execution Order**: Reproducible counterbalanced interleaving (`--execution-order interleaved --order-seed 42`), alternating REST and gRPC order across repetitions to eliminate time-drift bias.
-- **Workload Type**: Fixed-iteration closed-model load testing (`max(requests, conc)` iterations).
+- **Workload Type**: Constant work per user load testing (`per-vu-iterations`: 10 iterations per VU -> 50, 100, 200 requests for VU 5, 10, 20).
 
 ---
 

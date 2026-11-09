@@ -1,4 +1,5 @@
 import grpc from 'k6/net/grpc';
+import exec from 'k6/execution';
 import { check } from 'k6';
 import { Trend, Counter } from 'k6/metrics';
 import { SharedArray } from 'k6/data';
@@ -53,13 +54,16 @@ function getGrpcRequest() {
   return cachedRequest;
 }
 
+const vus = parseInt(__ENV.VUS || '10', 10);
+const iterationsPerVu = parseInt(__ENV.ITERATIONS_PER_VU || __ENV.ITERATIONS || '10', 10);
+
 export const options = {
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
   scenarios: {
     benchmark: {
-      executor: 'shared-iterations',
-      vus: parseInt(__ENV.VUS || '10', 10),
-      iterations: parseInt(__ENV.ITERATIONS || '10', 10),
+      executor: 'per-vu-iterations',
+      vus: vus,
+      iterations: iterationsPerVu,
       maxDuration: '10m',
     },
   },
@@ -106,55 +110,69 @@ export default function () {
     },
   });
 
-  if (!isOk) {
-    console.error(
-      `[gRPC Error] Status: ${response ? response.status : 'null'} | Error: ${
-        connectOrInvokeErr
-          ? String(connectOrInvokeErr)
-          : response && response.error
-          ? JSON.stringify(response.error)
-          : 'unknown'
-      }`
-    );
-    isConnected = false;
-    try {
-      client.close();
-    } catch (e) {
-      // ignore
-    }
-    return;
-  }
-
-  successfulRequests.add(1);
-  if (response.message && response.message.timing) {
-    const t = response.message.timing;
-    const prepVal = t.preprocessingMs !== undefined ? t.preprocessingMs : t.preprocessing_ms;
-    if (prepVal !== undefined && prepVal !== null) serverPrepTime.add(Number(prepVal));
-
-    const infVal = t.inferenceMs !== undefined ? t.inferenceMs : t.inference_ms;
-    if (infVal !== undefined && infVal !== null) serverInfTime.add(Number(infVal));
-
-    const matVal =
-      t.adapterInputMaterializationMs !== undefined
-        ? t.adapterInputMaterializationMs
-        : t.adapter_input_materialization_ms;
-    if (matVal !== undefined && matVal !== null) {
-      serverMatTime.add(Number(matVal));
-      serverDeserTime.add(Number(matVal));
+  try {
+    if (!isOk) {
+      console.error(
+        `[gRPC Error] Status: ${response ? response.status : 'null'} | Error: ${
+          connectOrInvokeErr
+            ? String(connectOrInvokeErr)
+            : response && response.error
+            ? JSON.stringify(response.error)
+            : 'unknown'
+        }`
+      );
+      isConnected = false;
+      try {
+        client.close();
+      } catch (e) {
+        // ignore
+      }
+      return;
     }
 
-    const queueVal = t.queueWaitMs !== undefined ? t.queueWaitMs : t.queue_wait_ms;
-    if (queueVal !== undefined && queueVal !== null) serverQueueTime.add(Number(queueVal));
+    successfulRequests.add(1);
+    if (response.message && response.message.timing) {
+      const t = response.message.timing;
+      const prepVal = t.preprocessingMs !== undefined ? t.preprocessingMs : t.preprocessing_ms;
+      if (prepVal !== undefined && prepVal !== null) serverPrepTime.add(Number(prepVal));
 
-    const handlerVal =
-      t.handlerProcessingMs !== undefined ? t.handlerProcessingMs : t.handler_processing_ms;
-    if (handlerVal !== undefined && handlerVal !== null) {
-      serverHandlerTime.add(Number(handlerVal));
+      const infVal = t.inferenceMs !== undefined ? t.inferenceMs : t.inference_ms;
+      if (infVal !== undefined && infVal !== null) serverInfTime.add(Number(infVal));
+
+      const matVal =
+        t.adapterInputMaterializationMs !== undefined
+          ? t.adapterInputMaterializationMs
+          : t.adapter_input_materialization_ms;
+      if (matVal !== undefined && matVal !== null) {
+        serverMatTime.add(Number(matVal));
+        serverDeserTime.add(Number(matVal));
+      }
+
+      const queueVal = t.queueWaitMs !== undefined ? t.queueWaitMs : t.queue_wait_ms;
+      if (queueVal !== undefined && queueVal !== null) serverQueueTime.add(Number(queueVal));
+
+      const handlerVal =
+        t.handlerProcessingMs !== undefined ? t.handlerProcessingMs : t.handler_processing_ms;
+      if (handlerVal !== undefined && handlerVal !== null) {
+        serverHandlerTime.add(Number(handlerVal));
+      }
+
+      const totalVal = t.totalMs !== undefined ? t.totalMs : t.total_ms;
+      if (totalVal !== undefined && totalVal !== null) {
+        serverTotalTime.add(Number(totalVal));
+      }
     }
-
-    const totalVal = t.totalMs !== undefined ? t.totalMs : t.total_ms;
-    if (totalVal !== undefined && totalVal !== null) {
-      serverTotalTime.add(Number(totalVal));
+  } finally {
+    // Persistent connection per VU: close safely when this VU finishes its workload
+    if (exec.vu.iterationInInstance >= iterationsPerVu - 1) {
+      if (isConnected) {
+        try {
+          client.close();
+        } catch (e) {
+          // ignore
+        }
+        isConnected = false;
+      }
     }
   }
 }

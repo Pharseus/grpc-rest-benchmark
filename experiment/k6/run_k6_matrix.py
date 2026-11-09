@@ -55,6 +55,9 @@ default_results_dir = project_root / "results"
 PROTOCOLS = ["rest", "grpc"]
 PAYLOADS = ["small", "medium", "large"]
 CONCURRENCIES = [5, 10, 20]
+DEFAULT_ITERATIONS_PER_VU = 10
+WORKLOAD_EXECUTOR = "per-vu-iterations"
+WORKLOAD_VERSION = "per-vu-iterations-v1"
 DEFAULT_REPETITIONS = 3
 DEFAULT_ORDER_SEED = 42
 ORDER_STRATEGIES = ["interleaved", "randomized", "sequential"]
@@ -380,7 +383,13 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
         success = 0
 
     success_rate = round((success / total_reqs * 100), 2) if total_reqs > 0 else 0.0
-    throughput = round(float(succ_counter.get("rate", iters.get("rate", 0.0))), 2) if success > 0 else 0.0
+    if success > 0:
+        raw_throughput = succ_counter.get("rate", iters.get("rate"))
+        throughput = round(float(raw_throughput), 2) if raw_throughput is not None else None
+    elif total_reqs > 0 and success == 0:
+        throughput = 0.0
+    else:
+        throughput = None
 
     mean_lat = _extract_stat(metrics, dur_keys, "avg")
     med_lat = _extract_stat(metrics, dur_keys, "med")
@@ -389,8 +398,6 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
     p90_lat = _extract_stat(metrics, dur_keys, "p(90)")
     p95_lat = _extract_stat(metrics, dur_keys, "p(95)")
     p99_lat = _extract_stat(metrics, dur_keys, "p(99)")
-    if p99_lat is None and p95_lat is not None:
-        p99_lat = p95_lat
 
     mean_mat = _extract_stat(
         metrics,
@@ -405,9 +412,10 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
         metrics, ["server_handler_processing_ms", "handler_processing_ms", "server_processing_ms"], "avg"
     )
 
-    # Estimated outside-handler residual: only computed when both client duration and handler processing are present
+    # Estimated outside-handler residual: only computed when both client duration and handler processing are present.
+    # Preserves actual arithmetic difference (mean_lat - mean_handler) without clamping negative values to zero.
     if mean_lat is not None and mean_handler is not None:
-        mean_residual = round(max(0.0, mean_lat - mean_handler), 2)
+        mean_residual = round(mean_lat - mean_handler, 2)
     else:
         mean_residual = None
 
@@ -416,13 +424,13 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
         "successful_requests": success,
         "success_rate": success_rate,
         "throughput_req_sec": throughput,
-        "mean_latency_ms": mean_lat if mean_lat is not None else 0.0,
-        "median_latency_ms": med_lat if med_lat is not None else 0.0,
-        "min_latency_ms": min_lat if min_lat is not None else 0.0,
-        "max_latency_ms": max_lat if max_lat is not None else 0.0,
-        "p90_latency_ms": p90_lat if p90_lat is not None else 0.0,
-        "p95_latency_ms": p95_lat if p95_lat is not None else 0.0,
-        "p99_latency_ms": p99_lat if p99_lat is not None else 0.0,
+        "mean_latency_ms": mean_lat,
+        "median_latency_ms": med_lat,
+        "min_latency_ms": min_lat,
+        "max_latency_ms": max_lat,
+        "p90_latency_ms": p90_lat,
+        "p95_latency_ms": p95_lat,
+        "p99_latency_ms": p99_lat,
         "mean_adapter_materialization_ms": mean_mat,
         "mean_deser_ms": mean_mat,
         "mean_queue_wait_ms": mean_queue,
@@ -431,13 +439,14 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
         "mean_scheduler_total_ms": mean_sched_total,
         "mean_handler_processing_ms": mean_handler,
         "mean_processing_ms": mean_handler,
+        "mean_estimated_outside_handler_residual_ms": mean_residual,
         "mean_outside_handler_residual_ms": mean_residual,
         "mean_network_transit_ms": mean_residual,
-        "data_sent_mb": round(float(sent.get("count", 0)) / (1024 * 1024), 2),
-        "data_received_mb": round(float(received.get("count", 0)) / (1024 * 1024), 2),
-        "data_sent_bytes": int(sent.get("count", 0)),
-        "data_received_bytes": int(received.get("count", 0)),
-        "max_vus": int(vus.get("max", 0)),
+        "data_sent_mb": round(float(sent.get("count", 0)) / (1024 * 1024), 2) if "count" in sent else None,
+        "data_received_mb": round(float(received.get("count", 0)) / (1024 * 1024), 2) if "count" in received else None,
+        "data_sent_bytes": int(sent.get("count", 0)) if "count" in sent else None,
+        "data_received_bytes": int(received.get("count", 0)) if "count" in received else None,
+        "max_vus": int(vus.get("max", 0)) if "max" in vus else None,
     }
 
 
@@ -675,6 +684,8 @@ def execute_and_validate_warmup(
         f"MULTIPART_BIN_PATH={multipart_file.as_posix()}",
         "--env",
         "VUS=1",
+        "--env",
+        "ITERATIONS_PER_VU=1",
         "--env",
         "ITERATIONS=1",
         "--summary-export",
@@ -933,6 +944,7 @@ def validate_condition_artifacts(
     k6_returncode: int,
     k6_stats: dict,
     expected_iterations: Optional[int] = None,
+    expected_requests: Optional[int] = None,
 ) -> Tuple[str, dict, Optional[str]]:
     """
     Validates completeness and integrity of condition/execution artifacts.
@@ -1042,14 +1054,23 @@ def validate_condition_artifacts(
     if success_rate < 100.0:
         return "FAILED", artifacts, f"Request success rate {success_rate}% < 100%"
 
-    if expected_iterations is not None:
-        actual_succ = k6_stats.get("successful_requests", 0)
-        if actual_succ != expected_iterations:
-            return (
-                "FAILED",
-                artifacts,
-                f"Expected {expected_iterations} successful requests, got {actual_succ}",
-            )
+    actual_iters = k6_stats.get("total_requests", 0)
+    actual_succ = k6_stats.get("successful_requests", 0)
+    target_requests = expected_requests if expected_requests is not None else expected_iterations
+
+    if expected_iterations is not None and actual_iters != expected_iterations:
+        return (
+            "FAILED",
+            artifacts,
+            f"Expected {expected_iterations} iterations, got {actual_iters}",
+        )
+
+    if target_requests is not None and actual_succ != target_requests:
+        return (
+            "FAILED",
+            artifacts,
+            f"Expected {target_requests} successful requests, got {actual_succ}",
+        )
 
     if issues:
         return "INCOMPLETE", artifacts, f"Artifact completeness issues: {'; '.join(issues)}"
@@ -1178,7 +1199,9 @@ def aggregate_condition_results(
         handler_vals = _extract_valid_floats(passed_rows, "mean_handler_processing_ms")
         if not handler_vals:
             handler_vals = _extract_valid_floats(passed_rows, "mean_processing_ms")
-        residual_vals = _extract_valid_floats(passed_rows, "mean_outside_handler_residual_ms")
+        residual_vals = _extract_valid_floats(passed_rows, "mean_estimated_outside_handler_residual_ms")
+        if not residual_vals:
+            residual_vals = _extract_valid_floats(passed_rows, "mean_outside_handler_residual_ms")
         if not residual_vals:
             residual_vals = _extract_valid_floats(passed_rows, "mean_network_transit_ms")
 
@@ -1200,17 +1223,29 @@ def aggregate_condition_results(
         sent_mbs = _extract_valid_floats(passed_rows, "data_sent_mb")
         recv_mbs = _extract_valid_floats(passed_rows, "data_received_mb")
 
+        # Derive workload configuration
+        iters_per_vu_vals = _extract_valid_floats(passed_rows, "iterations_per_vu")
+        iters_per_vu = int(iters_per_vu_vals[0]) if iters_per_vu_vals else DEFAULT_ITERATIONS_PER_VU
+        expected_per_rep = conc * iters_per_vu
+
         agg_row = {
             "condition_id": cond_id,
             "protocol": proto,
             "payload": payload,
             "payload_target_bytes": PAYLOAD_TARGET_BYTES.get(payload, 0),
             "concurrency": conc,
+            "vus": conc,
+            "iterations_per_vu": iters_per_vu,
+            "workload_executor": WORKLOAD_EXECUTOR,
+            "workload_version": WORKLOAD_VERSION,
             "repetitions_configured": configured_repetitions,
             "repetitions_completed": n_completed,
             "repetitions_failed": n_failed,
             "condition_status": cond_status,
-            "requests_per_rep_target": int(req_targets[0]) if req_targets else max(10, conc),
+            "expected_iterations_per_rep": expected_per_rep,
+            "expected_requests_per_rep": expected_per_rep,
+            "requests_per_rep_target": int(req_targets[0]) if req_targets else expected_per_rep,
+            "total_expected_requests_across_reps": n_completed * expected_per_rep,
             "total_successful_requests_across_reps": int(sum(succ_reqs)) if succ_reqs else 0,
             "success_rate_mean_pct": _safe_mean(succ_rates),
             # Three independent repetition observations of run-level mean latency
@@ -1223,6 +1258,9 @@ def aggregate_condition_results(
             "min_run_mean_latency_ms": _safe_min(lat_means),
             "median_run_mean_latency_ms": _safe_median(lat_means),
             "max_run_mean_latency_ms": _safe_max(lat_means),
+            "min_latency_ms": _safe_min(lat_means),
+            "median_latency_ms": _safe_median(lat_means),
+            "max_latency_ms": _safe_max(lat_means),
             # Within-run request-level latency distribution summaries across repetitions
             "within_run_median_latency_mean_ms": _safe_mean(lat_medians),
             "within_run_min_latency_min_ms": _safe_min(lat_mins),
@@ -1242,7 +1280,7 @@ def aggregate_condition_results(
             "min_throughput_req_sec": _safe_min(thrus),
             "median_throughput_req_sec": _safe_median(thrus),
             "max_throughput_req_sec": _safe_max(thrus),
-            # Server timing breakdowns (mean & SD across repetitions)
+            # Server timing breakdowns (mean, SD, min, median, max across repetitions)
             "mean_adapter_materialization_ms": _safe_mean(mat_vals),
             "sd_adapter_materialization_ms": _safe_stdev(mat_vals),
             "mean_deser_ms": _safe_mean(mat_vals),
@@ -1256,7 +1294,15 @@ def aggregate_condition_results(
             "sd_scheduler_total_ms": _safe_stdev(sched_tot_vals),
             "mean_handler_processing_ms": _safe_mean(handler_vals),
             "sd_handler_processing_ms": _safe_stdev(handler_vals),
+            "min_handler_processing_ms": _safe_min(handler_vals),
+            "median_handler_processing_ms": _safe_median(handler_vals),
+            "max_handler_processing_ms": _safe_max(handler_vals),
             "mean_processing_ms": _safe_mean(handler_vals),
+            "mean_estimated_outside_handler_residual_ms": _safe_mean(residual_vals),
+            "sd_estimated_outside_handler_residual_ms": _safe_stdev(residual_vals),
+            "min_estimated_outside_handler_residual_ms": _safe_min(residual_vals),
+            "median_estimated_outside_handler_residual_ms": _safe_median(residual_vals),
+            "max_estimated_outside_handler_residual_ms": _safe_max(residual_vals),
             "mean_outside_handler_residual_ms": _safe_mean(residual_vals),
             "sd_outside_handler_residual_ms": _safe_stdev(residual_vals),
             "mean_network_transit_ms": _safe_mean(residual_vals),
@@ -1265,16 +1311,28 @@ def aggregate_condition_results(
             "gateway_avg_cpu_sd_percent": _safe_stdev(gw_avg_cpus),
             "gateway_peak_cpu_percent": _safe_mean(gw_peak_cpus),
             "gateway_peak_cpu_sd_percent": _safe_stdev(gw_peak_cpus),
+            "gateway_peak_cpu_min_percent": _safe_min(gw_peak_cpus),
+            "gateway_peak_cpu_median_percent": _safe_median(gw_peak_cpus),
+            "gateway_peak_cpu_max_percent": _safe_max(gw_peak_cpus),
             "gateway_avg_mem_mib": _safe_mean(gw_avg_mems),
             "gateway_peak_mem_mib": _safe_mean(gw_peak_mems),
             "gateway_peak_mem_sd_mib": _safe_stdev(gw_peak_mems),
+            "gateway_peak_mem_min_mib": _safe_min(gw_peak_mems),
+            "gateway_peak_mem_median_mib": _safe_median(gw_peak_mems),
+            "gateway_peak_mem_max_mib": _safe_max(gw_peak_mems),
             "ai_avg_cpu_percent": _safe_mean(ai_avg_cpus),
             "ai_avg_cpu_sd_percent": _safe_stdev(ai_avg_cpus),
             "ai_peak_cpu_percent": _safe_mean(ai_peak_cpus),
             "ai_peak_cpu_sd_percent": _safe_stdev(ai_peak_cpus),
+            "ai_peak_cpu_min_percent": _safe_min(ai_peak_cpus),
+            "ai_peak_cpu_median_percent": _safe_median(ai_peak_cpus),
+            "ai_peak_cpu_max_percent": _safe_max(ai_peak_cpus),
             "ai_avg_mem_mib": _safe_mean(ai_avg_mems),
             "ai_peak_mem_mib": _safe_mean(ai_peak_mems),
             "ai_peak_mem_sd_mib": _safe_stdev(ai_peak_mems),
+            "ai_peak_mem_min_mib": _safe_min(ai_peak_mems),
+            "ai_peak_mem_median_mib": _safe_median(ai_peak_mems),
+            "ai_peak_mem_max_mib": _safe_max(ai_peak_mems),
             "combined_avg_cpu_percent": _safe_mean(comb_avg_cpus),
             "combined_peak_mem_mib": _safe_mean(comb_peak_mems),
             # Network traffic summaries across repetitions
@@ -1283,6 +1341,7 @@ def aggregate_condition_results(
             "network_mb": _safe_mean(net_mbs),
             "sd_network_mb": _safe_stdev(net_mbs),
             "min_network_mb": _safe_min(net_mbs),
+            "median_network_mb": _safe_median(net_mbs),
             "max_network_mb": _safe_max(net_mbs),
             "network_frames": _safe_mean(net_frames),
         }
@@ -1317,32 +1376,44 @@ def generate_k6_charts_and_report(
 
     numeric_cols = [
         "concurrency",
+        "vus",
+        "iterations_per_vu",
+        "repetitions_completed",
+        "repetitions_configured",
         "mean_latency_ms",
+        "sd_latency_ms",
         "throughput_req_sec",
+        "sd_throughput_req_sec",
         "mean_processing_ms",
         "mean_handler_processing_ms",
+        "sd_handler_processing_ms",
+        "mean_estimated_outside_handler_residual_ms",
+        "sd_estimated_outside_handler_residual_ms",
         "mean_network_transit_ms",
         "mean_outside_handler_residual_ms",
+        "sd_outside_handler_residual_ms",
         "gateway_peak_cpu_percent",
+        "gateway_peak_cpu_sd_percent",
         "ai_peak_cpu_percent",
+        "ai_peak_cpu_sd_percent",
         "gateway_peak_mem_mib",
+        "gateway_peak_mem_sd_mib",
         "ai_peak_mem_mib",
+        "ai_peak_mem_sd_mib",
         "data_sent_mb",
         "network_mb",
+        "sd_network_mb",
     ]
     for col in numeric_cols:
         if col in df.columns:
             df[col] = pd.to_numeric(df[col], errors="coerce")
 
-    valid_df = df[df["throughput_req_sec"] > 0].copy()
-    if valid_df.empty:
-        valid_df = df.copy()
-
-    payload_order = [p for p in ["small", "medium", "large"] if p in valid_df["payload"].unique()]
-    valid_df["payload"] = pd.Categorical(valid_df["payload"], categories=payload_order, ordered=True)
-    conc_order = sorted(valid_df["concurrency"].dropna().unique())
-    valid_df["concurrency"] = pd.Categorical(valid_df["concurrency"], categories=conc_order, ordered=True)
-    valid_df = valid_df.sort_values(["payload", "concurrency"])
+    # Order dataframe deterministically by payload then concurrency
+    payload_order = [p for p in ["small", "medium", "large"] if p in df["payload"].unique()]
+    df["payload"] = pd.Categorical(df["payload"], categories=payload_order, ordered=True)
+    conc_order = sorted(df["concurrency"].dropna().unique())
+    df["concurrency"] = pd.Categorical(df["concurrency"], categories=conc_order, ordered=True)
+    df = df.sort_values(["payload", "concurrency"])
 
     charts_dir.mkdir(parents=True, exist_ok=True)
     processed_dir.mkdir(parents=True, exist_ok=True)
@@ -1350,159 +1421,356 @@ def generate_k6_charts_and_report(
     plt.style.use("seaborn-v0_8-whitegrid" if "seaborn-v0_8-whitegrid" in plt.style.available else "default")
     plt.rcParams["font.sans-serif"] = "DejaVu Sans"
 
-    # 1. Latency Chart
+    def _chart_title_suffix(sub_df: pd.DataFrame) -> str:
+        if "repetitions_completed" in sub_df.columns:
+            valid_reps = sub_df["repetitions_completed"].dropna()
+            if not valid_reps.empty:
+                min_r = int(valid_reps.min())
+                max_r = int(valid_reps.max())
+                if min_r < 3:
+                    return f" (Incomplete Repetitions: N={min_r}-{max_r}, ±1 SD)"
+                return f" (N={max_r} Repetitions, Error Bars: ±1 SD)"
+        return " (Error Bars: ±1 SD)"
+
+    # 1. Latency / Response Time Chart
     try:
-        fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_lat = valid_df.pivot_table(
-            index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms", sort=False
-        )
-        if not pivot_lat.empty:
-            pivot_lat.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-            ax.set_title("k6 Mean Response Time Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+        lat_df = df[df["mean_latency_ms"].notna() & (df["mean_latency_ms"] > 0)].copy()
+        if not lat_df.empty:
+            fig, ax = plt.subplots(figsize=(10, 6))
+            pivot_lat = lat_df.pivot_table(
+                index=["payload", "concurrency"], columns="protocol", values="mean_latency_ms", sort=False
+            )
+            pivot_sd = (
+                lat_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values="sd_latency_ms", sort=False
+                )
+                if "sd_latency_ms" in lat_df.columns
+                else None
+            )
+            pivot_lat.plot(
+                kind="bar",
+                yerr=pivot_sd,
+                capsize=4,
+                ax=ax,
+                color=["#10B981", "#3B82F6"],
+                edgecolor="black",
+                width=0.7,
+            )
+            ax.set_title(
+                f"k6 Mean Response Time Comparison: REST vs gRPC{_chart_title_suffix(lat_df)}",
+                fontsize=13,
+                pad=15,
+                fontweight="bold",
+            )
             ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
             ax.set_ylabel("Mean Response Time (ms)", fontsize=11, fontweight="bold")
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_response_time_comparison.png", dpi=300)
-        plt.close()
+            plt.close()
     except Exception as e:
         print(f"Failed to generate k6 latency chart: {e}")
 
     # 2. Throughput Chart
     try:
-        fig, ax = plt.subplots(figsize=(10, 6))
-        pivot_thru = valid_df.pivot_table(
-            index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec", sort=False
-        )
-        if not pivot_thru.empty:
-            pivot_thru.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-            ax.set_title("k6 Throughput Comparison: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+        thru_df = df[df["throughput_req_sec"].notna() & (df["throughput_req_sec"] > 0)].copy()
+        if not thru_df.empty:
+            fig, ax = plt.subplots(figsize=(10, 6))
+            pivot_thru = thru_df.pivot_table(
+                index=["payload", "concurrency"], columns="protocol", values="throughput_req_sec", sort=False
+            )
+            pivot_thru_sd = (
+                thru_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values="sd_throughput_req_sec", sort=False
+                )
+                if "sd_throughput_req_sec" in thru_df.columns
+                else None
+            )
+            pivot_thru.plot(
+                kind="bar",
+                yerr=pivot_thru_sd,
+                capsize=4,
+                ax=ax,
+                color=["#10B981", "#3B82F6"],
+                edgecolor="black",
+                width=0.7,
+            )
+            ax.set_title(
+                f"k6 Throughput Comparison: REST vs gRPC{_chart_title_suffix(thru_df)}",
+                fontsize=13,
+                pad=15,
+                fontweight="bold",
+            )
             ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
             ax.set_ylabel("Throughput (Requests/sec)", fontsize=11, fontweight="bold")
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_throughput_comparison.png", dpi=300)
-        plt.close()
+            plt.close()
     except Exception as e:
         print(f"Failed to generate k6 throughput chart: {e}")
 
     # 3. Network / Data Transfer Chart
     try:
-        fig, ax = plt.subplots(figsize=(10, 6))
         net_col = (
             "network_mb"
-            if ("network_mb" in valid_df.columns and valid_df["network_mb"].sum() > 0)
+            if ("network_mb" in df.columns and df["network_mb"].dropna().sum() > 0)
             else "data_sent_mb"
         )
-        pivot_data = valid_df.pivot_table(
-            index=["payload", "concurrency"], columns="protocol", values=net_col, sort=False
-        )
-        if not pivot_data.empty:
-            pivot_data.plot(kind="bar", ax=ax, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-            ax.set_title("Network Traffic Volume: REST vs gRPC", fontsize=14, pad=15, fontweight="bold")
+        net_sd_col = "sd_network_mb" if "sd_network_mb" in df.columns else None
+        net_df = df[df[net_col].notna() & (df[net_col] > 0)].copy()
+        if not net_df.empty:
+            fig, ax = plt.subplots(figsize=(10, 6))
+            pivot_data = net_df.pivot_table(
+                index=["payload", "concurrency"], columns="protocol", values=net_col, sort=False
+            )
+            pivot_net_sd = (
+                net_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values=net_sd_col, sort=False
+                )
+                if (net_sd_col and net_sd_col in net_df.columns)
+                else None
+            )
+            pivot_data.plot(
+                kind="bar",
+                yerr=pivot_net_sd,
+                capsize=4,
+                ax=ax,
+                color=["#10B981", "#3B82F6"],
+                edgecolor="black",
+                width=0.7,
+            )
+            ax.set_title(
+                f"Network Traffic Volume: REST vs gRPC{_chart_title_suffix(net_df)}",
+                fontsize=13,
+                pad=15,
+                fontweight="bold",
+            )
             ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
             ax.set_ylabel("Traffic Volume (MiB)", fontsize=11, fontweight="bold")
             plt.xticks(rotation=45, ha="right")
             plt.tight_layout()
             plt.savefig(charts_dir / "k6_data_transfer_comparison.png", dpi=300)
             plt.savefig(charts_dir / "k6_network_traffic_comparison.png", dpi=300)
-        plt.close()
+            plt.close()
     except Exception as e:
         print(f"Failed to generate k6 data chart: {e}")
 
     # 4. Latency Decomposition / Time Breakdown
-    proc_col = "mean_handler_processing_ms" if "mean_handler_processing_ms" in valid_df.columns else "mean_processing_ms"
+    proc_col = "mean_handler_processing_ms" if "mean_handler_processing_ms" in df.columns else "mean_processing_ms"
+    proc_sd = "sd_handler_processing_ms" if "sd_handler_processing_ms" in df.columns else None
     res_col = (
-        "mean_outside_handler_residual_ms"
-        if "mean_outside_handler_residual_ms" in valid_df.columns
-        else "mean_network_transit_ms"
+        "mean_estimated_outside_handler_residual_ms"
+        if "mean_estimated_outside_handler_residual_ms" in df.columns
+        else (
+            "mean_outside_handler_residual_ms"
+            if "mean_outside_handler_residual_ms" in df.columns
+            else "mean_network_transit_ms"
+        )
     )
-    if proc_col in valid_df.columns and res_col in valid_df.columns:
+    res_sd = (
+        "sd_estimated_outside_handler_residual_ms"
+        if "sd_estimated_outside_handler_residual_ms" in df.columns
+        else (
+            "sd_outside_handler_residual_ms"
+            if "sd_outside_handler_residual_ms" in df.columns
+            else None
+        )
+    )
+    if proc_col in df.columns and res_col in df.columns:
         try:
-            fig, (ax_proc, ax_net) = plt.subplots(1, 2, figsize=(14, 5))
-            piv_proc = valid_df.pivot_table(
-                index=["payload", "concurrency"], columns="protocol", values=proc_col, sort=False
-            )
-            if not piv_proc.empty:
-                piv_proc.plot(kind="bar", ax=ax_proc, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax_proc.set_title("Handler Processing Time (ms): REST vs gRPC", fontsize=12, fontweight="bold")
-                ax_proc.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax_proc.set_ylabel("Handler Processing Time (ms)", fontsize=10)
-                ax_proc.tick_params(axis="x", rotation=45)
+            tb_df = df[df[proc_col].notna() & df[res_col].notna()].copy()
+            if not tb_df.empty:
+                fig, (ax_proc, ax_net) = plt.subplots(1, 2, figsize=(14, 5))
+                piv_proc = tb_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values=proc_col, sort=False
+                )
+                piv_proc_sd = (
+                    tb_df.pivot_table(
+                        index=["payload", "concurrency"], columns="protocol", values=proc_sd, sort=False
+                    )
+                    if (proc_sd and proc_sd in tb_df.columns)
+                    else None
+                )
+                if not piv_proc.empty:
+                    piv_proc.plot(
+                        kind="bar",
+                        yerr=piv_proc_sd,
+                        capsize=4,
+                        ax=ax_proc,
+                        color=["#10B981", "#3B82F6"],
+                        edgecolor="black",
+                        width=0.7,
+                    )
+                    ax_proc.set_title("Handler Processing Time (ms): REST vs gRPC", fontsize=12, fontweight="bold")
+                    ax_proc.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                    ax_proc.set_ylabel("Handler Processing Time (ms)", fontsize=10)
+                    ax_proc.tick_params(axis="x", rotation=45)
 
-            piv_net = valid_df.pivot_table(
-                index=["payload", "concurrency"], columns="protocol", values=res_col, sort=False
-            )
-            if not piv_net.empty:
-                piv_net.plot(kind="bar", ax=ax_net, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax_net.set_title("Estimated Outside-Handler Residual (ms)", fontsize=12, fontweight="bold")
-                ax_net.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax_net.set_ylabel("Outside-Handler Residual (ms)", fontsize=10)
-                ax_net.tick_params(axis="x", rotation=45)
+                piv_net = tb_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values=res_col, sort=False
+                )
+                piv_net_sd = (
+                    tb_df.pivot_table(
+                        index=["payload", "concurrency"], columns="protocol", values=res_sd, sort=False
+                    )
+                    if (res_sd and res_sd in tb_df.columns)
+                    else None
+                )
+                if not piv_net.empty:
+                    piv_net.plot(
+                        kind="bar",
+                        yerr=piv_net_sd,
+                        capsize=4,
+                        ax=ax_net,
+                        color=["#10B981", "#3B82F6"],
+                        edgecolor="black",
+                        width=0.7,
+                    )
+                    ax_net.set_title("Estimated Outside-Handler Residual (ms)", fontsize=12, fontweight="bold")
+                    ax_net.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                    ax_net.set_ylabel("Outside-Handler Residual (ms)", fontsize=10)
+                    ax_net.tick_params(axis="x", rotation=45)
 
-            plt.tight_layout()
-            plt.savefig(charts_dir / "k6_time_breakdown_comparison.png", dpi=300)
-            plt.close()
+                plt.tight_layout()
+                plt.savefig(charts_dir / "k6_time_breakdown_comparison.png", dpi=300)
+                plt.close()
         except Exception as e:
             print(f"Failed to generate time breakdown chart: {e}")
 
     # 5. Separated CPU Utilization
-    if "gateway_peak_cpu_percent" in valid_df.columns and "ai_peak_cpu_percent" in valid_df.columns:
+    if "gateway_peak_cpu_percent" in df.columns and "ai_peak_cpu_percent" in df.columns:
         try:
-            fig, (ax_gw, ax_ai) = plt.subplots(1, 2, figsize=(14, 5))
-            pivot_gw_cpu = valid_df.pivot_table(
-                index=["payload", "concurrency"], columns="protocol", values="gateway_peak_cpu_percent", sort=False
-            )
-            if not pivot_gw_cpu.empty:
-                pivot_gw_cpu.plot(kind="bar", ax=ax_gw, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax_gw.set_title("Gateway Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
-                ax_gw.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax_gw.set_ylabel("Gateway CPU %", fontsize=10)
-                ax_gw.tick_params(axis="x", rotation=45)
+            cpu_df = df[df["gateway_peak_cpu_percent"].notna() & df["ai_peak_cpu_percent"].notna()].copy()
+            if not cpu_df.empty:
+                fig, (ax_gw, ax_ai) = plt.subplots(1, 2, figsize=(14, 5))
+                pivot_gw_cpu = cpu_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values="gateway_peak_cpu_percent", sort=False
+                )
+                pivot_gw_sd = (
+                    cpu_df.pivot_table(
+                        index=["payload", "concurrency"],
+                        columns="protocol",
+                        values="gateway_peak_cpu_sd_percent",
+                        sort=False,
+                    )
+                    if "gateway_peak_cpu_sd_percent" in cpu_df.columns
+                    else None
+                )
+                if not pivot_gw_cpu.empty:
+                    pivot_gw_cpu.plot(
+                        kind="bar",
+                        yerr=pivot_gw_sd,
+                        capsize=4,
+                        ax=ax_gw,
+                        color=["#10B981", "#3B82F6"],
+                        edgecolor="black",
+                        width=0.7,
+                    )
+                    ax_gw.set_title("Gateway Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                    ax_gw.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                    ax_gw.set_ylabel("Gateway CPU %", fontsize=10)
+                    ax_gw.tick_params(axis="x", rotation=45)
 
-            pivot_ai_cpu = valid_df.pivot_table(
-                index=["payload", "concurrency"], columns="protocol", values="ai_peak_cpu_percent", sort=False
-            )
-            if not pivot_ai_cpu.empty:
-                pivot_ai_cpu.plot(kind="bar", ax=ax_ai, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax_ai.set_title("AI Service Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
-                ax_ai.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax_ai.set_ylabel("AI Service CPU %", fontsize=10)
-                ax_ai.tick_params(axis="x", rotation=45)
+                pivot_ai_cpu = cpu_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values="ai_peak_cpu_percent", sort=False
+                )
+                pivot_ai_sd = (
+                    cpu_df.pivot_table(
+                        index=["payload", "concurrency"],
+                        columns="protocol",
+                        values="ai_peak_cpu_sd_percent",
+                        sort=False,
+                    )
+                    if "ai_peak_cpu_sd_percent" in cpu_df.columns
+                    else None
+                )
+                if not pivot_ai_cpu.empty:
+                    pivot_ai_cpu.plot(
+                        kind="bar",
+                        yerr=pivot_ai_sd,
+                        capsize=4,
+                        ax=ax_ai,
+                        color=["#10B981", "#3B82F6"],
+                        edgecolor="black",
+                        width=0.7,
+                    )
+                    ax_ai.set_title("AI Service Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                    ax_ai.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                    ax_ai.set_ylabel("AI Service CPU %", fontsize=10)
+                    ax_ai.tick_params(axis="x", rotation=45)
 
-            plt.tight_layout()
-            plt.savefig(charts_dir / "k6_separated_cpu_comparison.png", dpi=300)
-            plt.close()
+                plt.tight_layout()
+                plt.savefig(charts_dir / "k6_separated_cpu_comparison.png", dpi=300)
+                plt.close()
         except Exception as e:
             print(f"Failed to generate separated CPU chart: {e}")
 
     # 6. Separated Memory Usage
-    if "gateway_peak_mem_mib" in valid_df.columns and "ai_peak_mem_mib" in valid_df.columns:
+    if "gateway_peak_mem_mib" in df.columns and "ai_peak_mem_mib" in df.columns:
         try:
-            fig, (ax_gw_m, ax_ai_m) = plt.subplots(1, 2, figsize=(14, 5))
-            pivot_gw_mem = valid_df.pivot_table(
-                index=["payload", "concurrency"], columns="protocol", values="gateway_peak_mem_mib", sort=False
-            )
-            if not pivot_gw_mem.empty:
-                pivot_gw_mem.plot(kind="bar", ax=ax_gw_m, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax_gw_m.set_title("Gateway Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
-                ax_gw_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax_gw_m.set_ylabel("Gateway Memory (MiB)", fontsize=10)
-                ax_gw_m.tick_params(axis="x", rotation=45)
+            mem_df = df[df["gateway_peak_mem_mib"].notna() & df["ai_peak_mem_mib"].notna()].copy()
+            if not mem_df.empty:
+                fig, (ax_gw_m, ax_ai_m) = plt.subplots(1, 2, figsize=(14, 5))
+                pivot_gw_mem = mem_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values="gateway_peak_mem_mib", sort=False
+                )
+                pivot_gw_m_sd = (
+                    mem_df.pivot_table(
+                        index=["payload", "concurrency"],
+                        columns="protocol",
+                        values="gateway_peak_mem_sd_mib",
+                        sort=False,
+                    )
+                    if "gateway_peak_mem_sd_mib" in mem_df.columns
+                    else None
+                )
+                if not pivot_gw_mem.empty:
+                    pivot_gw_mem.plot(
+                        kind="bar",
+                        yerr=pivot_gw_m_sd,
+                        capsize=4,
+                        ax=ax_gw_m,
+                        color=["#10B981", "#3B82F6"],
+                        edgecolor="black",
+                        width=0.7,
+                    )
+                    ax_gw_m.set_title("Gateway Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                    ax_gw_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                    ax_gw_m.set_ylabel("Gateway Memory (MiB)", fontsize=10)
+                    ax_gw_m.tick_params(axis="x", rotation=45)
 
-            pivot_ai_mem = valid_df.pivot_table(
-                index=["payload", "concurrency"], columns="protocol", values="ai_peak_mem_mib", sort=False
-            )
-            if not pivot_ai_mem.empty:
-                pivot_ai_mem.plot(kind="bar", ax=ax_ai_m, color=["#10B981", "#3B82F6"], edgecolor="black", width=0.7)
-                ax_ai_m.set_title("AI Service Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
-                ax_ai_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                ax_ai_m.set_ylabel("AI Service Memory (MiB)", fontsize=10)
-                ax_ai_m.tick_params(axis="x", rotation=45)
+                pivot_ai_mem = mem_df.pivot_table(
+                    index=["payload", "concurrency"], columns="protocol", values="ai_peak_mem_mib", sort=False
+                )
+                pivot_ai_m_sd = (
+                    mem_df.pivot_table(
+                        index=["payload", "concurrency"],
+                        columns="protocol",
+                        values="ai_peak_mem_sd_mib",
+                        sort=False,
+                    )
+                    if "ai_peak_mem_sd_mib" in mem_df.columns
+                    else None
+                )
+                if not pivot_ai_mem.empty:
+                    pivot_ai_mem.plot(
+                        kind="bar",
+                        yerr=pivot_ai_m_sd,
+                        capsize=4,
+                        ax=ax_ai_m,
+                        color=["#10B981", "#3B82F6"],
+                        edgecolor="black",
+                        width=0.7,
+                    )
+                    ax_ai_m.set_title("AI Service Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                    ax_ai_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
+                    ax_ai_m.set_ylabel("AI Service Memory (MiB)", fontsize=10)
+                    ax_ai_m.tick_params(axis="x", rotation=45)
 
-            plt.tight_layout()
-            plt.savefig(charts_dir / "k6_separated_memory_comparison.png", dpi=300)
-            plt.close()
+                plt.tight_layout()
+                plt.savefig(charts_dir / "k6_separated_memory_comparison.png", dpi=300)
+                plt.close()
         except Exception as e:
             print(f"Failed to generate separated memory chart: {e}")
 
@@ -1514,11 +1782,12 @@ def generate_k6_charts_and_report(
         f.write(
             "This report presents empirical measurements comparing **REST (HTTP/1.1 multipart/form-data)** against "
             "**gRPC (HTTP/2 + Protocol Buffers)** in a Go Gateway and Python AI Service architecture.\n\n"
-            "- **Workload Model**: Fixed-iteration shared-iterations benchmark per repetition (`max(requests, VUs)`).\n"
+            "- **Workload Model**: Fixed-iteration `per-vu-iterations` benchmark per repetition "
+            "(10 iterations per VU: VU 5 = 50, VU 10 = 100, VU 20 = 200 requests).\n"
             "- **Aggregation Principle**: Condition-level statistics (Mean, SD, Min, Median, Max) are aggregated across "
             "independent repetitions. Within-run request-level percentiles (`P90`, `P95`, `P99`) are reported separately "
             "from between-run repetition variation.\n"
-            "- **Residual Definition**: `mean_outside_handler_residual_ms = mean_latency_ms - mean_handler_processing_ms` "
+            "- **Residual Definition**: `mean_estimated_outside_handler_residual_ms = mean_latency_ms - mean_handler_processing_ms` "
             "is an estimated outside-handler residual (encompassing framework wire serialization/deserialization, "
             "socket I/O, Gateway forwarding, and network transit), not pure network latency.\n\n"
         )
@@ -1579,7 +1848,18 @@ def main():
     parser = argparse.ArgumentParser(
         description="Execute Grafana k6 Full Benchmark Matrix (54 Independent Executions) with Run Isolation."
     )
-    parser.add_argument("--requests", type=int, default=10, help="Base requests per condition (default: 10)")
+    parser.add_argument(
+        "--iterations-per-vu",
+        type=int,
+        default=DEFAULT_ITERATIONS_PER_VU,
+        help=f"Target iterations per Virtual User (default: {DEFAULT_ITERATIONS_PER_VU})",
+    )
+    parser.add_argument(
+        "--requests",
+        type=int,
+        default=None,
+        help="Legacy alias for --iterations-per-vu (deprecated)",
+    )
     parser.add_argument("--cooldown", type=int, default=30, help="Cooldown pause in seconds (default: 30)")
     parser.add_argument(
         "--repetitions",
@@ -1607,6 +1887,10 @@ def main():
     parser.add_argument("--output-dir", default="", help="Custom output directory (must not be a historical result directory)")
     parser.add_argument("--run-id", default="", help="Custom run identifier for results/runs/<run_id>")
     args = parser.parse_args()
+
+    iterations_per_vu = args.iterations_per_vu
+    if args.requests is not None:
+        iterations_per_vu = args.requests
 
     # 1. Resolve and initialize isolated run directory
     run_id, run_dir, run_paths = resolve_run_paths(
@@ -1683,7 +1967,10 @@ def main():
             "total_executions": len(schedule),
             "execution_order_strategy": args.execution_order,
             "order_seed": args.order_seed,
-            "requests": args.requests,
+            "workload_executor": WORKLOAD_EXECUTOR,
+            "workload_version": WORKLOAD_VERSION,
+            "iterations_per_vu": iterations_per_vu,
+            "requests": iterations_per_vu,
             "cooldown": args.cooldown,
             "warmup_iterations": 1,
             "resource_sampling_interval_sec": 1.0,
@@ -1737,6 +2024,14 @@ def main():
         "protocol",
         "payload",
         "concurrency",
+        "vus",
+        "iterations_per_vu",
+        "workload_executor",
+        "workload_version",
+        "expected_iterations",
+        "actual_iterations",
+        "expected_requests",
+        "actual_requests",
         "repetition",
         "sequence_index",
         "status",
@@ -1762,6 +2057,7 @@ def main():
         "mean_scheduler_total_ms",
         "mean_handler_processing_ms",
         "mean_processing_ms",
+        "mean_estimated_outside_handler_residual_ms",
         "mean_outside_handler_residual_ms",
         "mean_network_transit_ms",
         "gateway_peak_cpu_percent",
@@ -1813,7 +2109,7 @@ def main():
     )
     logger.log(
         f"Execution Order: {args.execution_order} (seed={args.order_seed}) | "
-        f"Requests: max({args.requests}, VUs) | Cooldown: {args.cooldown}s"
+        f"Workload: {WORKLOAD_EXECUTOR} ({iterations_per_vu} iters/VU: VU 5=50, VU 10=100, VU 20=200 reqs) | Cooldown: {args.cooldown}s"
     )
 
     py_exec = sys.executable
@@ -1828,7 +2124,9 @@ def main():
         conc = item["concurrency"]
         rep = item["repetition"]
 
-        target_iterations = max(args.requests, conc)
+        expected_iterations = conc * iterations_per_vu
+        expected_requests = expected_iterations
+        target_iterations = expected_iterations
 
         if exec_id in completed_executions:
             logger.log(f"[{idx}/{len(schedule)}] Skipping already completed execution: {exec_id}")
@@ -1838,6 +2136,14 @@ def main():
                 "protocol": proto,
                 "payload": payload,
                 "concurrency": conc,
+                "vus": conc,
+                "iterations_per_vu": iterations_per_vu,
+                "workload_executor": WORKLOAD_EXECUTOR,
+                "workload_version": WORKLOAD_VERSION,
+                "expected_iterations": expected_iterations,
+                "actual_iterations": expected_iterations,
+                "expected_requests": expected_requests,
+                "actual_requests": expected_requests,
                 "repetition": rep,
                 "sequence_index": idx,
                 "target_iterations": target_iterations,
@@ -1852,7 +2158,7 @@ def main():
             continue
 
         logger.log(f"\n[{idx}/{len(schedule)}] Executing: {exec_id.upper()} (Condition={cond_id}, Repetition={rep}/{args.repetitions})")
-        logger.log(f"  Protocol={proto}, Payload={payload}, VUs={conc}, Iterations={target_iterations}")
+        logger.log(f"  Protocol={proto}, Payload={payload}, VUs={conc}, Iterations/VU={iterations_per_vu}, ExpectedRequests={expected_requests}")
 
         # Cooldown & stabilization interval
         cooldown_start_t = time.perf_counter()
@@ -1917,6 +2223,14 @@ def main():
                 "protocol": proto,
                 "payload": payload,
                 "concurrency": conc,
+                "vus": conc,
+                "iterations_per_vu": iterations_per_vu,
+                "workload_executor": WORKLOAD_EXECUTOR,
+                "workload_version": WORKLOAD_VERSION,
+                "expected_iterations": expected_iterations,
+                "actual_iterations": 0,
+                "expected_requests": expected_requests,
+                "actual_requests": 0,
                 "repetition": rep,
                 "sequence_index": idx,
                 "target_iterations": target_iterations,
@@ -1938,12 +2252,20 @@ def main():
                 "protocol": proto,
                 "payload": payload,
                 "concurrency": conc,
+                "vus": conc,
+                "iterations_per_vu": iterations_per_vu,
+                "workload_executor": WORKLOAD_EXECUTOR,
+                "workload_version": WORKLOAD_VERSION,
+                "expected_iterations": expected_iterations,
+                "actual_iterations": 0,
+                "expected_requests": expected_requests,
+                "actual_requests": 0,
                 "repetition": rep,
                 "sequence_index": idx,
                 "status": "FAILED",
                 "warmup_status": "FAILED",
                 "failure_reason": f"Warm-up failed: {warmup_fail_reason}",
-                "requests_target": target_iterations,
+                "requests_target": expected_requests,
             })
             summary_data[exec_id] = failed_row
             for csv_p in (summary_csv, raw_executions_csv):
@@ -2042,7 +2364,9 @@ def main():
             "--env",
             f"VUS={conc}",
             "--env",
-            f"ITERATIONS={target_iterations}",
+            f"ITERATIONS_PER_VU={iterations_per_vu}",
+            "--env",
+            f"ITERATIONS={iterations_per_vu}",
             "--summary-export",
             str(json_out),
             str(script_file),
@@ -2112,7 +2436,12 @@ def main():
 
         # 6. Validate execution artifacts
         cond_status, artifacts_dict, failure_reason = validate_condition_artifacts(
-            exec_id, run_paths, proc.returncode, stats, expected_iterations=target_iterations
+            exec_id,
+            run_paths,
+            proc.returncode,
+            stats,
+            expected_iterations=expected_iterations,
+            expected_requests=expected_requests,
         )
 
         if cond_status != "PASSED":
@@ -2125,6 +2454,14 @@ def main():
             "protocol": proto,
             "payload": payload,
             "concurrency": conc,
+            "vus": conc,
+            "iterations_per_vu": iterations_per_vu,
+            "workload_executor": WORKLOAD_EXECUTOR,
+            "workload_version": WORKLOAD_VERSION,
+            "expected_iterations": expected_iterations,
+            "actual_iterations": stats.get("total_requests", 0),
+            "expected_requests": expected_requests,
+            "actual_requests": stats.get("successful_requests", 0),
             "repetition": rep,
             "sequence_index": idx,
             "target_iterations": target_iterations,
@@ -2145,16 +2482,24 @@ def main():
             "protocol": proto,
             "payload": payload,
             "concurrency": conc,
+            "vus": conc,
+            "iterations_per_vu": iterations_per_vu,
+            "workload_executor": WORKLOAD_EXECUTOR,
+            "workload_version": WORKLOAD_VERSION,
+            "expected_iterations": expected_iterations,
+            "actual_iterations": stats.get("total_requests", 0),
+            "expected_requests": expected_requests,
+            "actual_requests": stats.get("successful_requests", 0),
             "repetition": rep,
             "sequence_index": idx,
             "status": cond_status,
             "warmup_status": "PASSED",
             "failure_reason": failure_reason,
-            "requests_target": target_iterations,
+            "requests_target": expected_requests,
             "total_requests": stats.get("total_requests", 0),
             "successful_requests": stats.get("successful_requests", 0),
             "success_rate": stats.get("success_rate", 0.0),
-            "throughput_req_sec": stats.get("throughput_req_sec", 0.0),
+            "throughput_req_sec": stats.get("throughput_req_sec"),
             "mean_latency_ms": stats.get("mean_latency_ms"),
             "median_latency_ms": stats.get("median_latency_ms"),
             "min_latency_ms": stats.get("min_latency_ms"),
@@ -2170,6 +2515,7 @@ def main():
             "mean_scheduler_total_ms": stats.get("mean_scheduler_total_ms"),
             "mean_handler_processing_ms": stats.get("mean_handler_processing_ms"),
             "mean_processing_ms": stats.get("mean_processing_ms"),
+            "mean_estimated_outside_handler_residual_ms": stats.get("mean_estimated_outside_handler_residual_ms"),
             "mean_outside_handler_residual_ms": stats.get("mean_outside_handler_residual_ms"),
             "mean_network_transit_ms": stats.get("mean_network_transit_ms"),
             "gateway_peak_cpu_percent": res_stats.get("gateway_peak_cpu_percent"),
@@ -2189,8 +2535,8 @@ def main():
             "network_mb": net_stats.get("network_mb"),
             "network_bytes": net_stats.get("network_bytes"),
             "network_frames": net_stats.get("network_frames", 0),
-            "data_sent_mb": stats.get("data_sent_mb", 0.0),
-            "data_received_mb": stats.get("data_received_mb", 0.0),
+            "data_sent_mb": stats.get("data_sent_mb"),
+            "data_received_mb": stats.get("data_received_mb"),
         }
 
         summary_data[exec_id] = row

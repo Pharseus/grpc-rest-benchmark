@@ -43,7 +43,7 @@ SCRIPTS_DIR = EXPERIMENT_DIR / "scripts"
 RESULTS_DIR = PROJECT_ROOT / "results"
 
 
-def print_banner(run_id: str, run_dir: Path, repetitions: int, execution_order: str, order_seed: int):
+def print_banner(run_id: str, run_dir: Path, repetitions: int, execution_order: str, order_seed: int, iterations_per_vu: int = 10):
     banner = f"""
 ================================================================================
 LOCAL BENCHMARK ORCHESTRATOR -- REST vs gRPC (Grafana k6)
@@ -54,6 +54,7 @@ Output Directory  : {run_dir}
 Tuning Parameters:
   - Protocols       : REST (HTTP/1.1) vs gRPC (HTTP/2)
   - Concurrency     : 5, 10, 20 Virtual Users (VUs)
+  - Workload Model  : per-vu-iterations ({iterations_per_vu} iters/VU: VU 5=50, VU 10=100, VU 20=200 reqs)
   - Payload Sizes   : Small (1.00 MB), Medium (2.00 MB), Large (3.00 MB)
   - Conditions      : 18 Conditions x {repetitions} Repetitions = {18 * repetitions} Executions
   - Execution Order : {execution_order} (seed={order_seed})
@@ -188,7 +189,7 @@ def ensure_services_running(auto_start: bool = True) -> bool:
 
 def run_benchmarks(
     k6_bin: str,
-    requests: int,
+    iterations_per_vu: int,
     cooldown: int,
     repetitions: int,
     execution_order: str,
@@ -206,8 +207,8 @@ def run_benchmarks(
     cmd = [
         sys.executable,
         str(K6_DIR / "run_k6_matrix.py"),
-        "--requests",
-        str(requests),
+        "--iterations-per-vu",
+        str(iterations_per_vu),
         "--cooldown",
         str(cooldown),
         "--repetitions",
@@ -274,7 +275,12 @@ def print_summary_table(
             reps = f"{r.get('repetitions_completed', '1')}/{r.get('repetitions_configured', '1')}"
             lat = r.get("mean_latency_ms", "-") or "-"
             sd_lat = r.get("sd_latency_ms", "-") or "-"
-            res_t = r.get("mean_outside_handler_residual_ms", r.get("mean_network_transit_ms", "-")) or "-"
+            res_t = (
+                r.get("mean_estimated_outside_handler_residual_ms")
+                or r.get("mean_outside_handler_residual_ms")
+                or r.get("mean_network_transit_ms")
+                or "-"
+            )
             proc_t = r.get("mean_handler_processing_ms", r.get("mean_processing_ms", "-")) or "-"
             thru = r.get("throughput_req_sec", "-") or "-"
             gw_cpu = r.get("gateway_peak_cpu_percent", "-") or "-"
@@ -299,7 +305,8 @@ def main():
     parser = argparse.ArgumentParser(
         description="Single-terminal local benchmark orchestrator for REST vs gRPC microservices (54 Executions)."
     )
-    parser.add_argument("--requests", type=int, default=10, help="Base target requests per condition (default: 10)")
+    parser.add_argument("--iterations-per-vu", type=int, default=10, help="Target iterations per Virtual User (default: 10)")
+    parser.add_argument("--requests", type=int, default=None, help="Legacy alias for --iterations-per-vu")
     parser.add_argument("--cooldown", type=int, default=30, help="Cooldown pause in seconds (default: 30)")
     parser.add_argument("--repetitions", type=int, default=3, help="Independent repetitions per condition (default: 3)")
     parser.add_argument(
@@ -319,6 +326,10 @@ def main():
     parser.add_argument("--run-id", default="", help="Custom identifier for benchmark run")
     args = parser.parse_args()
 
+    iterations_per_vu = args.iterations_per_vu
+    if args.requests is not None:
+        iterations_per_vu = args.requests
+
     if args.output_dir:
         run_dir = Path(args.output_dir).resolve()
         run_id = args.run_id or run_dir.name
@@ -327,7 +338,7 @@ def main():
         run_id = args.run_id or f"run_{now_str}"
         run_dir = (RESULTS_DIR / "runs" / run_id).resolve()
 
-    print_banner(run_id, run_dir, args.repetitions, args.execution_order, args.order_seed)
+    print_banner(run_id, run_dir, args.repetitions, args.execution_order, args.order_seed, iterations_per_vu=iterations_per_vu)
 
     # 1. Locate k6
     k6_bin = args.k6_bin or find_k6_binary()
@@ -349,7 +360,7 @@ def main():
     # 4. Run benchmarks
     run_benchmarks(
         k6_bin=k6_bin,
-        requests=args.requests,
+        iterations_per_vu=iterations_per_vu,
         cooldown=args.cooldown,
         repetitions=args.repetitions,
         execution_order=args.execution_order,

@@ -64,13 +64,16 @@ const serverHandlerTime = new Trend('server_handler_processing_ms');
 const serverTotalTime = new Trend('server_total_ms');
 const successfulRequests = new Counter('successful_requests');
 
+const vus = parseInt(__ENV.VUS || '10', 10);
+const iterationsPerVu = parseInt(__ENV.ITERATIONS_PER_VU || __ENV.ITERATIONS || '10', 10);
+
 export const options = {
   summaryTrendStats: ['avg', 'min', 'med', 'max', 'p(90)', 'p(95)', 'p(99)'],
   scenarios: {
     benchmark: {
-      executor: 'shared-iterations',
-      vus: parseInt(__ENV.VUS || '10', 10),
-      iterations: parseInt(__ENV.ITERATIONS || '10', 10),
+      executor: 'per-vu-iterations',
+      vus: vus,
+      iterations: iterationsPerVu,
       maxDuration: '10m',
     },
   },

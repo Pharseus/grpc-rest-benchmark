@@ -210,7 +210,7 @@ CLIENT (k6): http_req_duration / grpc_req_duration (End-to-End Latency)
 - **Framework Wire Serialization / Deserialization**: Low-level ASGI/Starlette parsing for REST, gRPC C-core Protobuf packing/unpacking for gRPC.
 - **Socket I/O & Network Transit**: OS socket buffers, Docker bridge network latency, TCP transmission time.
 - **Gateway Reverse Proxy Overhead**: Go Gateway connection pooling, forwarding, and reverse proxying.
-- **`mean_outside_handler_residual_ms` (Estimated Outside-Handler Residual)**: Calculated as $\text{k6\_duration} - \text{handler\_processing\_ms}$ (retained with legacy CSV alias `mean_network_transit_ms` for backwards compatibility). It is an upper-bound residual encompassing all elements outside `handler_processing_ms`, not pure physical wire propagation time.
+- **`mean_estimated_outside_handler_residual_ms` (Estimated Outside-Handler Residual)**: Calculated as $\text{k6\_duration} - \text{handler\_processing\_ms}$ (with backward-compatible aliases `mean_outside_handler_residual_ms` and `mean_network_transit_ms`). It represents an upper-bound residual encompassing all elements outside `handler_processing_ms`, not pure physical wire propagation time. Negative residuals are preserved as anomalies without clamping.
 
 ---
 
@@ -226,7 +226,10 @@ CLIENT (k6): http_req_duration / grpc_req_duration (End-to-End Latency)
 - **Concurrencies**: 5, 10, 20 Virtual Users (VUs)
 - **Independent Repetitions**: 3 (`--repetitions 3`) -> `2 × 3 × 3 × 3 = 54` independent benchmark executions (`{proto}_{payload}_vu{conc}_rep{rep}`)
 - **Execution Order**: Reproducible counterbalanced interleaving (`--execution-order interleaved --order-seed 42`) alternating REST and gRPC pairs across repetitions
-- **Measured Iterations per Execution**: Fixed-iteration closed-model workload (`max(requests, conc)`: VU 5 = 10, VU 10 = 10, VU 20 = 20 requests)
+- **Workload Model**: Constant work per user using `per-vu-iterations` executor with exactly 10 iterations per VU (`--iterations-per-vu 10`). Each VU sequentially executes 10 iterations with 1 request per iteration. Total requests scale proportionally with concurrency:
+  - 5 VUs: 50 requests
+  - 10 VUs: 100 requests
+  - 20 VUs: 200 requests
 - **Cooldown**: 30-second stabilization pause between executions, followed by active readiness verification (`/ready`)
 - **Warm-Up**: 1 strictly validated request per execution prior to starting resource/network monitors (marks execution `FAILED` and halts measurement if warm-up fails)
 
@@ -259,8 +262,8 @@ cd gateway && go test -v ./... && cd ..
 ### 8.3 Running the Benchmark
 ```bash
 # Single-condition debug execution (1 repetition)
-python experiment/k6/run_k6_matrix.py --run-id debug_smoke --protocols rest --payloads small --concurrencies 5 --repetitions 1
+python experiment/k6/run_k6_matrix.py --run-id debug_smoke --protocols rest --payloads small --concurrencies 5 --repetitions 1 --iterations-per-vu 10
 
 # Full 54-execution final benchmark (18 conditions × 3 repetitions)
-python run_experiment.py --run-id final_experiment_54runs --repetitions 3 --execution-order interleaved --order-seed 42
+python run_experiment.py --run-id final_experiment_54runs --repetitions 3 --iterations-per-vu 10 --execution-order interleaved --order-seed 42
 ```
