@@ -137,7 +137,10 @@ def main():
     total_rows = 0
     sampling_ticks = 0
     container_counts: Counter = Counter()
+    observed_valid_containers: set = set()
     ready_signaled = False
+
+    print(f"[Resource Monitor] Started monitoring process (PID {os.getpid()}). Waiting for valid initial samples...")
 
     try:
         while not stop_requested:
@@ -147,15 +150,46 @@ def main():
                 sampling_ticks += 1
                 for row in stats:
                     writer.writerow(row)
+                    c_name = row.get("container", "").lower()
                     container_counts[row["container"]] += 1
+                    # Independent validation: verify row has numeric CPU and non-empty memory
+                    raw_cpu = row.get("cpu_percent", "")
+                    raw_mem = row.get("mem_usage_raw", "")
+                    has_cpu = False
+                    try:
+                        if raw_cpu and float(raw_cpu) >= 0.0:
+                            has_cpu = True
+                    except (ValueError, TypeError):
+                        pass
+                    has_mem = bool(raw_mem and raw_mem.strip())
+
+                    if has_cpu and has_mem:
+                        for req_c in args.containers:
+                            if req_c.lower() in c_name:
+                                observed_valid_containers.add(req_c.lower())
+
                 f.flush()
                 total_rows += len(stats)
 
+            # Enforce strict readiness: ALL required containers must have produced at least one valid sample
             if not ready_signaled:
-                ready_signaled = True
-                if ready_file_path:
-                    ready_file_path.parent.mkdir(parents=True, exist_ok=True)
-                    ready_file_path.touch()
+                all_required_observed = all(req_c.lower() in observed_valid_containers for req_c in args.containers)
+                if all_required_observed:
+                    ready_signaled = True
+                    if ready_file_path:
+                        ready_file_path.parent.mkdir(parents=True, exist_ok=True)
+                        ready_info = {
+                            "ready": True,
+                            "pid": os.getpid(),
+                            "timestamp": datetime.now(timezone.utc).astimezone().isoformat(),
+                            "containers_verified": sorted(list(observed_valid_containers)),
+                            "sampling_ticks_before_ready": sampling_ticks,
+                        }
+                        ready_file_path.write_text(json.dumps(ready_info, indent=2), encoding="utf-8")
+                    print(f"[Resource Monitor] Full readiness verified: valid samples collected for all required containers: {sorted(list(observed_valid_containers))}")
+                else:
+                    missing = [req_c for req_c in args.containers if req_c.lower() not in observed_valid_containers]
+                    print(f"[Resource Monitor] Waiting for valid samples for required containers: missing {missing} (ticks={sampling_ticks})")
 
             if stop_file_path and stop_file_path.exists():
                 break
@@ -197,6 +231,8 @@ def main():
             "run_id": run_id,
             "output_csv": str(output_file),
             "measurement_source": "docker_stats" if total_rows > 0 else "UNAVAILABLE",
+            "metric_type": "sampled_peak",
+            "sampling_semantics": "Sampled Peak utilization across discrete polling intervals, not continuous absolute peak.",
             "status": status,
             "containers_requested": args.containers,
             "samples_per_container": dict(container_counts),

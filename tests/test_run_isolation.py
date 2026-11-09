@@ -32,6 +32,7 @@ sys.path.insert(0, str(project_root / "experiment" / "k6"))
 from experiment.k6.run_k6_matrix import (
     RunLogger,
     _archive_previous_logs,
+    _wait_for_ready_flags,
     aggregate_condition_results,
     build_execution_schedule,
     execute_and_validate_warmup,
@@ -41,7 +42,13 @@ from experiment.k6.run_k6_matrix import (
     resolve_run_paths,
     validate_condition_artifacts,
 )
-from experiment.scripts.capture_network import analyze_pcap
+from experiment.scripts.capture_network import (
+    analyze_pcap,
+    find_docker_bridge,
+    validate_interface_exists,
+)
+from experiment.scripts.monitor_resources import _parse_docker_stats_output
+from experiment.scripts.generate_charts import generate_visualizations
 
 
 class TestRunIsolation(unittest.TestCase):
@@ -332,6 +339,164 @@ class TestArtifactValidation(unittest.TestCase):
         self.assertFalse(arts["network_pcap"]["valid"])
         self.assertIn("no packet data", reason)
 
+    def test_resource_validation_both_containers_valid(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "PASSED")
+        self.assertIsNone(reason)
+        self.assertTrue(arts["resource_csv"]["valid"])
+        self.assertEqual(arts["resource_csv"]["status"], "VALID")
+
+    def test_resource_validation_gateway_valid_ai_missing(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
+        # Overwrite resource CSV with ONLY gateway
+        with open(res_file, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-04T00:00:00Z", "gateway", "5.2", "15.0MiB"])
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["resource_csv"]["valid"])
+        self.assertEqual(arts["resource_csv"]["status"], "INCOMPLETE")
+        self.assertIn("AI Service container (both CPU and memory missing)", reason)
+        # Gateway metrics preserved for diagnostics
+        self.assertEqual(arts["resource_csv"]["metrics"]["gateway_peak_cpu_percent"], 5.2)
+        self.assertIsNone(arts["resource_csv"]["metrics"]["ai_peak_cpu_percent"])
+
+    def test_resource_validation_ai_valid_gateway_missing(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
+        # Overwrite resource CSV with ONLY ai-service
+        with open(res_file, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-04T00:00:00Z", "ai-service", "145.0", "520.0MiB"])
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["resource_csv"]["valid"])
+        self.assertEqual(arts["resource_csv"]["status"], "INCOMPLETE")
+        self.assertIn("Gateway container (both CPU and memory missing)", reason)
+        self.assertEqual(arts["resource_csv"]["metrics"]["ai_peak_cpu_percent"], 145.0)
+        self.assertIsNone(arts["resource_csv"]["metrics"]["gateway_peak_cpu_percent"])
+
+    def test_resource_validation_cpu_available_memory_unavailable(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
+        # Gateway has CPU but invalid memory
+        with open(res_file, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-04T00:00:00Z", "gateway", "5.2", "--"])
+            writer.writerow(["2026-11-04T00:00:00Z", "ai-service", "145.0", "520.0MiB"])
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["resource_csv"]["valid"])
+        self.assertIn("Gateway memory metrics", reason)
+        self.assertIsNone(arts["resource_csv"]["metrics"]["gateway_peak_mem_mib"])
+        self.assertEqual(arts["resource_csv"]["metrics"]["gateway_peak_cpu_percent"], 5.2)
+
+    def test_resource_validation_memory_available_cpu_unavailable(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
+        # AI Service has memory but invalid CPU
+        with open(res_file, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-04T00:00:00Z", "gateway", "5.2", "15.0MiB"])
+            writer.writerow(["2026-11-04T00:00:00Z", "ai-service", "--", "520.0MiB"])
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["resource_csv"]["valid"])
+        self.assertIn("AI Service CPU metrics", reason)
+        self.assertIsNone(arts["resource_csv"]["metrics"]["ai_peak_cpu_percent"])
+        self.assertEqual(arts["resource_csv"]["metrics"]["ai_peak_mem_mib"], 520.0)
+
+    def test_resource_validation_both_containers_missing(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
+        # Monitored container is neither gateway nor ai-service
+        with open(res_file, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-04T00:00:00Z", "redis", "2.0", "50.0MiB"])
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["resource_csv"]["valid"])
+        self.assertIn("Resource CSV has no valid container metrics", reason)
+
+    def test_resource_validation_empty_or_malformed_csv(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
+        # Corrupted / malformed content
+        res_file.write_text("bad,data,without,proper,columns\n", encoding="utf-8")
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id,
+            self.run_paths,
+            k6_returncode=0,
+            k6_stats={"success_rate": 100.0, "total_requests": 10, "successful_requests": 10},
+            expected_iterations=10,
+            expected_requests=10,
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["resource_csv"]["valid"])
+        self.assertIn("Resource CSV has no valid container metrics", reason)
+
 
 class TestMetricsParsingAndAggregationIntegrity(unittest.TestCase):
     """Tests that missing or failed monitoring/capture/timings are never replaced with synthetic/zero data."""
@@ -386,6 +551,25 @@ class TestMetricsParsingAndAggregationIntegrity(unittest.TestCase):
         # Combined peak memory is the sum of both containers (520.0 MiB), not max(20, 500)
         self.assertEqual(parsed_docker["combined_peak_mem_mib"], 520.0)
         self.assertEqual(parsed_docker["combined_avg_cpu_percent"], 160.0)
+        self.assertEqual(parsed_docker["metric_type"], "sampled_peak")
+        self.assertEqual(parsed_docker["resource_sampling_interval_sec"], 1.0)
+
+    def test_resource_parser_preserves_none_without_zero_substitution(self):
+        res_csv = self.test_dir / "incomplete_resources.csv"
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-05T00:00:00Z", "docker_stats", "gateway", "12.5", "30.0MiB"])
+            # AI service completely absent
+        parsed = parse_resource_metrics(res_csv)
+        self.assertEqual(parsed["status"], "INCOMPLETE")
+        self.assertEqual(parsed["gateway_peak_cpu_percent"], 12.5)
+        self.assertEqual(parsed["gateway_peak_mem_mib"], 30.0)
+        # AI service metrics must be None, NEVER substituted with 0.0
+        self.assertIsNone(parsed["ai_peak_cpu_percent"])
+        self.assertIsNone(parsed["ai_peak_mem_mib"])
+        self.assertIsNone(parsed["combined_peak_mem_mib"])
+        self.assertEqual(parsed["metric_type"], "sampled_peak")
 
     def test_parse_k6_json_preserves_none_for_missing_server_timings(self):
         k6_json = self.test_dir / "partial_k6.json"
@@ -725,6 +909,295 @@ class TestMetricSpecificValidityFiltering(unittest.TestCase):
         # Independent filtering for AI peak memory: keeps BOTH rows
         ai_mem_valid = df[df["ai_peak_mem_mib"].notna() & (df["ai_peak_mem_mib"] > 0)]
         self.assertEqual(len(ai_mem_valid), 2)
+
+
+class TestResourceMonitorReadiness(unittest.TestCase):
+    """Tests for monitor_resources.py readiness flag conditions and _wait_for_ready_flags."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_res_readiness_")
+        self.test_dir = Path(self.temp_dir)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def test_parse_docker_stats_identifies_containers(self):
+        sample_output = (
+            "c1,gateway,5.0%,15MiB / 1GiB,1.5%,10kB / 5kB,0B / 0B\n"
+            "c2,ai-service,120.0%,500MiB / 2GiB,25.0%,20kB / 10kB,0B / 0B\n"
+        )
+        parsed = _parse_docker_stats_output(sample_output, "run_test")
+        self.assertEqual(len(parsed), 2)
+        names = {r["container"] for r in parsed}
+        self.assertEqual(names, {"gateway", "ai-service"})
+
+    def test_readiness_requires_both_containers_before_signaling(self):
+        required = {"gateway", "ai-service"}
+
+        # Case 1: Empty output -> neither container observed
+        obs1 = {r["container"] for r in _parse_docker_stats_output("", "run_test")}
+        self.assertFalse(required.issubset(obs1))
+
+        # Case 2: Only gateway returned
+        gw_only = "c1,gateway,5.0%,15MiB / 1GiB,1.5%,10kB / 5kB,0B / 0B\n"
+        obs2 = {r["container"] for r in _parse_docker_stats_output(gw_only, "run_test")}
+        self.assertFalse(required.issubset(obs2))
+
+        # Case 3: Only ai-service returned
+        ai_only = "c2,ai-service,120.0%,500MiB / 2GiB,25.0%,20kB / 10kB,0B / 0B\n"
+        obs3 = {r["container"] for r in _parse_docker_stats_output(ai_only, "run_test")}
+        self.assertFalse(required.issubset(obs3))
+
+        # Case 4: Both containers returned -> subset check passes!
+        both = gw_only + ai_only
+        obs4 = {r["container"] for r in _parse_docker_stats_output(both, "run_test")}
+        self.assertTrue(required.issubset(obs4))
+
+    def test_wait_for_ready_flags_returns_true_when_flags_exist_and_nonempty(self):
+        flag_mon = self.test_dir / "mon_ready.flag"
+        flag_cap = self.test_dir / "cap_ready.flag"
+        flag_mon.write_text("READY", encoding="utf-8")
+        flag_cap.write_text("READY", encoding="utf-8")
+
+        all_ready, status_map, missing = _wait_for_ready_flags([flag_mon, flag_cap], timeout_sec=1.0)
+        self.assertTrue(all_ready)
+        self.assertTrue(status_map[flag_mon.name])
+        self.assertTrue(status_map[flag_cap.name])
+        self.assertEqual(missing, [])
+
+    def test_wait_for_ready_flags_reports_missing_on_timeout(self):
+        flag_mon = self.test_dir / "mon_ready.flag"
+        flag_cap = self.test_dir / "cap_ready.flag"
+        flag_mon.write_text("READY", encoding="utf-8")
+        # flag_cap intentionally not created
+
+        all_ready, status_map, missing = _wait_for_ready_flags([flag_mon, flag_cap], timeout_sec=0.2)
+        self.assertFalse(all_ready)
+        self.assertTrue(status_map[flag_mon.name])
+        self.assertFalse(status_map[flag_cap.name])
+        self.assertEqual(missing, [flag_cap.name])
+
+    def test_wait_for_ready_flags_rejects_empty_zero_byte_flag(self):
+        flag_mon = self.test_dir / "mon_ready.flag"
+        flag_cap = self.test_dir / "cap_ready.flag"
+        flag_mon.write_text("READY", encoding="utf-8")
+        flag_cap.touch()  # 0 bytes
+
+        all_ready, status_map, missing = _wait_for_ready_flags([flag_mon, flag_cap], timeout_sec=0.2)
+        self.assertFalse(all_ready)
+        self.assertFalse(status_map[flag_cap.name])
+        self.assertIn(flag_cap.name, missing)
+
+
+class TestNetworkInterfaceValidation(unittest.TestCase):
+    """Tests for network interface verification and rejection of invalid fallbacks."""
+
+    def test_validate_interface_rejects_loopback(self):
+        for name in ("lo", "loopback", "LO", "Loopback"):
+            ok, reason = validate_interface_exists(name)
+            self.assertFalse(ok, f"Expected {name} to be rejected")
+            self.assertIn("loopback", reason.lower())
+
+    def test_validate_interface_rejects_wildcard_any(self):
+        for name in ("any", "ANY"):
+            ok, reason = validate_interface_exists(name)
+            self.assertFalse(ok, f"Expected {name} to be rejected")
+            self.assertIn("wildcard", reason.lower())
+
+    def test_validate_interface_rejects_empty_or_whitespace(self):
+        for name in ("", "   ", None):
+            ok, reason = validate_interface_exists(name)
+            self.assertFalse(ok)
+            self.assertIn("empty", reason.lower())
+
+    def test_validate_interface_rejects_nonexistent_interface(self):
+        ok, reason = validate_interface_exists("nonexistent_br_interface_99999")
+        self.assertFalse(ok)
+        self.assertIn("does not exist", reason.lower())
+
+    def test_find_docker_bridge_returns_none_when_inspection_fails(self):
+        with patch("subprocess.run") as mock_run:
+            mock_res = MagicMock()
+            mock_res.returncode = 1
+            mock_res.stdout = ""
+            mock_res.stderr = "Error: No such network"
+            mock_run.return_value = mock_res
+
+            iface, err = find_docker_bridge("nonexistent_network")
+            self.assertIsNone(iface)
+            self.assertIn("silent fallback", err.lower())
+            # Never fallback silently to lo or any
+            self.assertNotIn(iface, ("lo", "any"))
+
+
+class TestChartGenerationDecoupling(unittest.TestCase):
+    """Tests that TShark network capture and k6 client data sent are plotted independently."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_chart_decoupling_")
+        self.test_dir = Path(self.temp_dir)
+        self.charts_dir = self.test_dir / "charts"
+        self.processed_dir = self.test_dir / "processed"
+        self.charts_dir.mkdir(parents=True, exist_ok=True)
+        self.processed_dir.mkdir(parents=True, exist_ok=True)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _write_mock_summary(self, rows):
+        csv_path = self.processed_dir / "summary.csv"
+        import pandas as pd
+        df = pd.DataFrame(rows)
+        df.to_csv(csv_path, index=False)
+        return csv_path
+
+    def test_charts_generate_both_when_both_metrics_available(self):
+        rows = [
+            {
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 100.0,
+                "throughput_req_sec": 5.0,
+                "network_mb": 1.25,
+                "sd_network_mb": 0.05,
+                "data_sent_mb": 1.02,
+                "sd_data_sent_mb": 0.02,
+                "gateway_peak_cpu_percent": 10.0,
+                "ai_peak_cpu_percent": 80.0,
+                "gateway_peak_mem_mib": 25.0,
+                "ai_peak_mem_mib": 500.0,
+            },
+            {
+                "condition_id": "grpc_small_vu5",
+                "protocol": "grpc",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 80.0,
+                "throughput_req_sec": 6.0,
+                "network_mb": 1.05,
+                "sd_network_mb": 0.04,
+                "data_sent_mb": 1.00,
+                "sd_data_sent_mb": 0.01,
+                "gateway_peak_cpu_percent": 8.0,
+                "ai_peak_cpu_percent": 75.0,
+                "gateway_peak_mem_mib": 20.0,
+                "ai_peak_mem_mib": 480.0,
+            },
+        ]
+        csv_path = self._write_mock_summary(rows)
+        generate_visualizations(csv_path, self.charts_dir, self.processed_dir)
+
+        # Both charts should be generated
+        self.assertTrue((self.charts_dir / "network_capture_traffic_comparison.png").exists())
+        self.assertTrue((self.charts_dir / "k6_client_data_sent_comparison.png").exists())
+        self.assertTrue((self.charts_dir / "separated_cpu_comparison.png").exists())
+        self.assertTrue((self.charts_dir / "separated_memory_comparison.png").exists())
+
+        # Check markdown report content
+        report = (self.processed_dir / "final_benchmark_report.md").read_text(encoding="utf-8")
+        self.assertIn("Sampled Peak CPU", report)
+        self.assertIn("Sampled Peak Memory", report)
+        self.assertIn("Network Packet Capture", report)
+        self.assertIn("Client Data Sent", report)
+
+    def test_charts_skip_network_capture_when_missing_without_fallback(self):
+        rows = [
+            {
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 100.0,
+                "throughput_req_sec": 5.0,
+                # network_mb is missing
+                "data_sent_mb": 1.02,
+                "sd_data_sent_mb": 0.02,
+                "gateway_peak_cpu_percent": 10.0,
+                "ai_peak_cpu_percent": 80.0,
+            },
+            {
+                "condition_id": "grpc_small_vu5",
+                "protocol": "grpc",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 80.0,
+                "throughput_req_sec": 6.0,
+                "data_sent_mb": 1.00,
+                "sd_data_sent_mb": 0.01,
+                "gateway_peak_cpu_percent": 8.0,
+                "ai_peak_cpu_percent": 75.0,
+            },
+        ]
+        csv_path = self._write_mock_summary(rows)
+        generate_visualizations(csv_path, self.charts_dir, self.processed_dir)
+
+        # k6 client data sent chart should be generated
+        self.assertTrue((self.charts_dir / "k6_client_data_sent_comparison.png").exists())
+        # TShark capture chart must NOT be generated and must NOT fall back to data_sent_mb!
+        self.assertFalse((self.charts_dir / "network_capture_traffic_comparison.png").exists())
+
+    def test_charts_skip_client_sent_when_missing_without_fallback(self):
+        rows = [
+            {
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 100.0,
+                "throughput_req_sec": 5.0,
+                "network_mb": 1.25,
+                "sd_network_mb": 0.05,
+                # data_sent_mb is missing
+                "gateway_peak_cpu_percent": 10.0,
+                "ai_peak_cpu_percent": 80.0,
+            },
+            {
+                "condition_id": "grpc_small_vu5",
+                "protocol": "grpc",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 80.0,
+                "throughput_req_sec": 6.0,
+                "network_mb": 1.05,
+                "sd_network_mb": 0.04,
+                "gateway_peak_cpu_percent": 8.0,
+                "ai_peak_cpu_percent": 75.0,
+            },
+        ]
+        csv_path = self._write_mock_summary(rows)
+        generate_visualizations(csv_path, self.charts_dir, self.processed_dir)
+
+        # TShark capture chart should be generated
+        self.assertTrue((self.charts_dir / "network_capture_traffic_comparison.png").exists())
+        # k6 client sent chart must NOT be generated
+        self.assertFalse((self.charts_dir / "k6_client_data_sent_comparison.png").exists())
+
+    def test_charts_gracefully_handle_both_network_metrics_missing(self):
+        rows = [
+            {
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 100.0,
+                "throughput_req_sec": 5.0,
+            },
+            {
+                "condition_id": "grpc_small_vu5",
+                "protocol": "grpc",
+                "payload": "small",
+                "concurrency": 5,
+                "mean_latency_ms": 80.0,
+                "throughput_req_sec": 6.0,
+            },
+        ]
+        csv_path = self._write_mock_summary(rows)
+        generate_visualizations(csv_path, self.charts_dir, self.processed_dir)
+
+        self.assertFalse((self.charts_dir / "network_capture_traffic_comparison.png").exists())
+        self.assertFalse((self.charts_dir / "k6_client_data_sent_comparison.png").exists())
 
 
 if __name__ == "__main__":

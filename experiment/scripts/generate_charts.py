@@ -181,18 +181,13 @@ def generate_visualizations(
     except Exception as e:
         print(f"Failed to generate throughput chart: {e}")
 
-    # 3. Network Traffic Comparison Chart (Filtered independently for network validity)
-    net_col = (
-        "network_mb"
-        if ("network_mb" in df.columns and df["network_mb"].dropna().sum() > 0)
-        else "data_sent_mb"
-    )
-    if net_col in df.columns:
-        net_df = df[df[net_col].notna() & (df[net_col] > 0)].copy()
+    # 3A. TShark Network Capture Traffic Comparison Chart
+    if "network_mb" in df.columns:
+        net_df = df[df["network_mb"].notna() & (df["network_mb"] > 0)].copy()
         if not net_df.empty:
             try:
                 fig, ax = plt.subplots(figsize=(10, 6))
-                pivot_net = net_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values=net_col, sort=False)
+                pivot_net = net_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="network_mb", sort=False)
                 pivot_net_sd = (
                     net_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="sd_network_mb", sort=False)
                     if "sd_network_mb" in net_df.columns and net_df["sd_network_mb"].dropna().sum() > 0
@@ -208,17 +203,61 @@ def generate_visualizations(
                     width=0.7,
                 )
                 suffix = _chart_title_suffix(net_df) if pivot_net_sd is not None else ""
-                ax.set_title(f"Data Transfer Volume Comparison: REST vs gRPC{suffix}", fontsize=14, pad=15, fontweight="bold")
+                ax.set_title(f"Network Packet Capture Volume (TShark): REST vs gRPC{suffix}", fontsize=14, pad=15, fontweight="bold")
                 ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-                ax.set_ylabel("Data Transfer (MB)", fontsize=11, fontweight="bold")
+                ax.set_ylabel("Captured Network Traffic (MB)", fontsize=11, fontweight="bold")
                 plt.xticks(rotation=45, ha="right")
                 plt.tight_layout()
-                net_chart = charts_dir / "network_traffic_comparison.png"
-                plt.savefig(net_chart, dpi=300)
+                net_capture_chart = charts_dir / "network_capture_traffic_comparison.png"
+                plt.savefig(net_capture_chart, dpi=300)
+                # Keep legacy name for backward compatibility
+                plt.savefig(charts_dir / "network_traffic_comparison.png", dpi=300)
                 plt.close()
-                print(f"Generated: {net_chart}")
+                print(f"Generated: {net_capture_chart}")
             except Exception as e:
-                print(f"Failed to generate network chart: {e}")
+                print(f"Failed to generate network capture chart: {e}")
+        else:
+            print("[Chart Info] Skipping network capture traffic chart: 'network_mb' has no valid non-zero values.")
+    else:
+        print("[Chart Info] Skipping network capture traffic chart: 'network_mb' column not found.")
+
+    # 3B. k6 Client Data Sent Comparison Chart (Application-layer payload sent by k6)
+    if "data_sent_mb" in df.columns:
+        sent_df = df[df["data_sent_mb"].notna() & (df["data_sent_mb"] > 0)].copy()
+        if not sent_df.empty:
+            try:
+                fig, ax = plt.subplots(figsize=(10, 6))
+                pivot_sent = sent_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="data_sent_mb", sort=False)
+                pivot_sent_sd = (
+                    sent_df.pivot_table(index=["payload", "concurrency"], columns="protocol", values="sd_data_sent_mb", sort=False)
+                    if "sd_data_sent_mb" in sent_df.columns and sent_df["sd_data_sent_mb"].dropna().sum() > 0
+                    else None
+                )
+                pivot_sent.plot(
+                    kind="bar",
+                    yerr=pivot_sent_sd,
+                    capsize=4,
+                    ax=ax,
+                    color=["#10B981", "#3B82F6"],
+                    edgecolor="black",
+                    width=0.7,
+                )
+                suffix = _chart_title_suffix(sent_df) if pivot_sent_sd is not None else ""
+                ax.set_title(f"Client Data Sent Volume (k6 HTTP/gRPC): REST vs gRPC{suffix}", fontsize=14, pad=15, fontweight="bold")
+                ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
+                ax.set_ylabel("Client Data Sent (MB)", fontsize=11, fontweight="bold")
+                plt.xticks(rotation=45, ha="right")
+                plt.tight_layout()
+                sent_chart = charts_dir / "k6_client_data_sent_comparison.png"
+                plt.savefig(sent_chart, dpi=300)
+                plt.close()
+                print(f"Generated: {sent_chart}")
+            except Exception as e:
+                print(f"Failed to generate client data sent chart: {e}")
+        else:
+            print("[Chart Info] Skipping k6 client data sent chart: 'data_sent_mb' has no valid non-zero values.")
+    else:
+        print("[Chart Info] Skipping k6 client data sent chart: 'data_sent_mb' column not found.")
 
     # 4. Latency Decomposition / Time Breakdown Chart (Server Processing vs Estimated Outside-Handler Residual)
     proc_col = "mean_handler_processing_ms" if "mean_handler_processing_ms" in df.columns else "mean_processing_ms"
@@ -302,9 +341,9 @@ def generate_visualizations(
                         edgecolor="black",
                         width=0.7,
                     )
-                    ax_gw.set_title("Gateway Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                    ax_gw.set_title("Gateway Sampled Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
                     ax_gw.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                    ax_gw.set_ylabel("Gateway CPU %", fontsize=10)
+                    ax_gw.set_ylabel("Gateway Sampled Peak CPU %", fontsize=10)
                     ax_gw.tick_params(axis='x', rotation=45)
 
             if "ai_peak_cpu_percent" in df.columns:
@@ -325,9 +364,9 @@ def generate_visualizations(
                         edgecolor="black",
                         width=0.7,
                     )
-                    ax_ai.set_title("AI Service Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
+                    ax_ai.set_title("AI Service Sampled Peak CPU Utilization (%)", fontsize=12, fontweight="bold")
                     ax_ai.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                    ax_ai.set_ylabel("AI Service CPU %", fontsize=10)
+                    ax_ai.set_ylabel("AI Service Sampled Peak CPU %", fontsize=10)
                     ax_ai.tick_params(axis='x', rotation=45)
 
             plt.tight_layout()
@@ -360,9 +399,9 @@ def generate_visualizations(
                         edgecolor="black",
                         width=0.7,
                     )
-                    ax_gw_m.set_title("Gateway Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                    ax_gw_m.set_title("Gateway Sampled Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
                     ax_gw_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                    ax_gw_m.set_ylabel("Gateway Memory (MiB)", fontsize=10)
+                    ax_gw_m.set_ylabel("Gateway Sampled Peak Memory (MiB)", fontsize=10)
                     ax_gw_m.tick_params(axis='x', rotation=45)
 
             if "ai_peak_mem_mib" in df.columns:
@@ -383,9 +422,9 @@ def generate_visualizations(
                         edgecolor="black",
                         width=0.7,
                     )
-                    ax_ai_m.set_title("AI Service Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
+                    ax_ai_m.set_title("AI Service Sampled Peak Memory Usage (MiB)", fontsize=12, fontweight="bold")
                     ax_ai_m.set_xlabel("(Payload, Concurrency)", fontsize=10)
-                    ax_ai_m.set_ylabel("AI Service Memory (MiB)", fontsize=10)
+                    ax_ai_m.set_ylabel("AI Service Sampled Peak Memory (MiB)", fontsize=10)
                     ax_ai_m.tick_params(axis='x', rotation=45)
 
             plt.tight_layout()
@@ -422,9 +461,10 @@ def generate_visualizations(
         f.write("- **Response Time**: `response_time_comparison.png`\n")
         f.write("- **Throughput**: `throughput_comparison.png`\n")
         f.write("- **Time Breakdown**: `time_breakdown_comparison.png`\n")
-        f.write("- **Separated CPU**: `separated_cpu_comparison.png`\n")
-        f.write("- **Separated Memory**: `separated_memory_comparison.png`\n")
-        f.write("- **Network Traffic**: `network_traffic_comparison.png`\n")
+        f.write("- **Sampled Peak CPU**: `separated_cpu_comparison.png`\n")
+        f.write("- **Sampled Peak Memory**: `separated_memory_comparison.png`\n")
+        f.write("- **Network Packet Capture**: `network_capture_traffic_comparison.png`\n")
+        f.write("- **Client Data Sent**: `k6_client_data_sent_comparison.png`\n")
 
     print(f"Generated report: {report_file}")
 

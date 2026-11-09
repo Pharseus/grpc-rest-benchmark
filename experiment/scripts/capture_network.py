@@ -23,7 +23,7 @@ import threading
 import time
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, Optional
+from typing import Any, Dict, Optional, Tuple
 
 IS_WINDOWS = sys.platform == "win32"
 
@@ -40,10 +40,51 @@ def to_wsl_path(path: Path) -> str:
     return re.sub(r"^([a-zA-Z]):", lambda m: f"/mnt/{m.group(1).lower()}", p_posix)
 
 
-def find_docker_bridge(network_name: str = "project_ai-network") -> str:
+def validate_interface_exists(iface: str) -> Tuple[bool, Optional[str]]:
     """
-    Finds the Linux bridge network interface corresponding to the Docker network name
-    (e.g. br-<12-char-id>), or falls back to 'any' / 'lo' if unavailable.
+    Validates whether the specified network interface exists and is usable.
+    Explicitly rejects loopback ('lo', 'loopback') and catch-all ('any')
+    when validating Docker bridge capture.
+    """
+    if not iface or not iface.strip():
+        return False, "Interface name is empty."
+
+    norm = iface.strip().lower()
+    if norm in ("lo", "loopback"):
+        return False, f"Interface '{iface}' is loopback; Docker bridge network traffic cannot be captured on loopback."
+    if norm == "any":
+        return False, "Interface 'any' is an unvalidated wildcard; a specific Docker bridge interface is required."
+
+    docker_base = ["wsl"] if IS_WINDOWS else []
+    # 1. Check via ip link show <iface>
+    try:
+        cmd = docker_base + ["ip", "link", "show", iface.strip()]
+        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+        if res.returncode == 0:
+            return True, None
+    except Exception:
+        pass
+
+    # 2. Check via tshark -D
+    try:
+        cmd_t = docker_base + ["tshark", "-D"]
+        res_t = subprocess.run(cmd_t, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, timeout=5)
+        if res_t.returncode == 0:
+            for line in res_t.stdout.splitlines():
+                if re.search(r"\b" + re.escape(iface.strip()) + r"\b", line):
+                    return True, None
+    except Exception:
+        pass
+
+    return False, f"Network interface '{iface}' does not exist or is not recognized by OS / TShark."
+
+
+def find_docker_bridge(network_name: str = "project_ai-network") -> Tuple[Optional[str], Optional[str]]:
+    """
+    Finds and validates the Linux bridge network interface corresponding to the Docker network name
+    (e.g. br-<12-char-id>).
+    Never silently falls back to 'lo' or 'any'.
+    Returns (interface_name, log_reason). If not found or invalid, returns (None, error_reason).
     """
     docker_cmd = ["wsl", "docker"] if IS_WINDOWS else ["docker"]
     candidates = [network_name, "ai-network"]
@@ -56,6 +97,7 @@ def find_docker_bridge(network_name: str = "project_ai-network") -> str:
     except Exception:
         pass
 
+    inspected_issues = []
     for net_candidate in candidates:
         try:
             inspect_cmd = docker_cmd + ["network", "inspect", net_candidate, "--format", "{{.Id}}"]
@@ -64,11 +106,55 @@ def find_docker_bridge(network_name: str = "project_ai-network") -> str:
             )
             net_id = res.stdout.strip()
             if net_id:
-                return f"br-{net_id[:12]}"
-        except Exception:
-            continue
+                candidate_iface = f"br-{net_id[:12]}"
+                valid, reason = validate_interface_exists(candidate_iface)
+                if valid:
+                    return candidate_iface, f"Identified Docker bridge '{candidate_iface}' from network '{net_candidate}'."
+                else:
+                    inspected_issues.append(f"Network '{net_candidate}' mapped to '{candidate_iface}', but {reason}")
+        except Exception as e:
+            inspected_issues.append(f"Network '{net_candidate}' inspection failed: {e}")
 
-    return "any" if IS_WINDOWS else "lo"
+    err_msg = (
+        "Could not identify a valid Docker network bridge interface for Docker network. "
+        f"Candidates checked: {candidates}. Details: {'; '.join(inspected_issues) if inspected_issues else 'No matching networks found'}. "
+        "Silent fallback to loopback ('lo') or 'any' is prohibited."
+    )
+    return None, err_msg
+
+
+def _write_failure_artifacts(
+    network_dir: Path, output_base: str, iface: str, failure_reason: str, run_id: str
+):
+    summary_csv_path = network_dir / f"{output_base}_summary.csv"
+    meta_json_path = network_dir / f"{output_base}_meta.json"
+    pcap_path = network_dir / f"{output_base}.pcap"
+
+    with open(summary_csv_path, mode="w", encoding="utf-8") as f:
+        f.write("metric,value\n")
+        f.write("capture_status,INVALID_INTERFACE\n")
+        f.write(f"run_id,{run_id}\n")
+        f.write(f"interface,{iface}\n")
+        f.write(f"failure_reason,{failure_reason.replace(',', ';')}\n")
+        f.write("total_frames,0\n")
+        f.write("total_bytes,0\n")
+        f.write("total_mb,0.00\n")
+        f.write("total_mb_decimal,0.00\n")
+        f.write("duration_seconds,0.00\n")
+
+    meta_payload = {
+        "run_id": run_id,
+        "capture_status": "INVALID_INTERFACE",
+        "failure_reason": failure_reason,
+        "interface": iface,
+        "pcap_file": str(pcap_path),
+        "total_frames": 0,
+        "total_bytes": 0,
+        "total_mb": 0.0,
+        "duration_seconds": 0.0,
+    }
+    with open(meta_json_path, mode="w", encoding="utf-8") as jf:
+        json.dump(meta_payload, jf, indent=2)
 
 
 def resolve_capture_filter(protocol: str = "", custom_filter: str = "") -> str:
@@ -281,7 +367,23 @@ def main():
     stop_file_path = Path(args.stop_file) if args.stop_file else None
     ready_file_path = Path(args.ready_file) if args.ready_file else None
 
-    bridge_iface = args.interface if args.interface else find_docker_bridge("project_ai-network")
+    if args.interface:
+        bridge_iface = args.interface.strip()
+        is_valid, err_reason = validate_interface_exists(bridge_iface)
+        if not is_valid:
+            err_msg = f"Explicitly configured interface '{bridge_iface}' failed validation: {err_reason}"
+            print(f"[Network Capture ERROR] {err_msg}")
+            _write_failure_artifacts(network_dir, args.output, bridge_iface, err_msg, args.run_id or args.output)
+            sys.exit(1)
+        print(f"[Network Capture] Using explicitly configured interface: {bridge_iface}")
+    else:
+        bridge_iface, reason = find_docker_bridge("project_ai-network")
+        if not bridge_iface:
+            print(f"[Network Capture ERROR] {reason}")
+            _write_failure_artifacts(network_dir, args.output, "UNAVAILABLE", reason, args.run_id or args.output)
+            sys.exit(1)
+        print(f"[Network Capture] {reason}")
+
     bpf_filter = resolve_capture_filter(protocol=args.protocol, custom_filter=args.filter)
 
     pcap_filename = f"{args.output}.pcap"
