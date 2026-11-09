@@ -1,143 +1,92 @@
 """
 monitor_resources.py
 
-Collects CPU and Memory utilization of the Gateway and AI Service containers
-via Docker stats during benchmark executions.
-Outputs timestamped metrics into a CSV file in results/resources/.
+Collects CPU and Memory utilization of the Gateway and AI Service Docker containers
+via `docker stats --no-stream` during benchmark executions.
+Outputs timestamped container metrics into a CSV file and metadata JSON in the run's resources directory.
+
+Reliability & Measurement Integrity Guarantees:
+1. Explicitly identifies the monitored Docker container name and container ID per sample.
+2. Never substitutes host process (`psutil`) measurements for Docker container stats.
+3. Marks status as UNAVAILABLE if Docker stats cannot be retrieved for the target containers.
+4. Signals readiness via `--ready-file` before the measured benchmark begins.
+5. Flushes every sample batch to disk and writes a companion `_meta.json` recording
+   run_id, sampling_interval_sec, sample_count, start_time, end_time, and status.
 """
 
-import sys
-import os
-import time
 import argparse
-import subprocess
 import csv
+import json
+import os
 import signal
-from pathlib import Path
+import subprocess
+import sys
+import time
+from collections import Counter
 from datetime import datetime, timezone
-
-try:
-    import psutil
-except ImportError:
-    psutil = None
+from pathlib import Path
+from typing import Any, Dict, List
 
 stop_requested = False
+
 
 def handle_sig(sig, frame):
     global stop_requested
     stop_requested = True
 
+
 signal.signal(signal.SIGINT, handle_sig)
 signal.signal(signal.SIGTERM, handle_sig)
 
-def get_docker_stats_wsl(containers):
-    format_str = "{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.MemPerc}},{{.NetIO}},{{.BlockIO}}"
-    cmd = ["wsl", "docker", "stats", "--no-stream", f"--format={format_str}"] + containers
-    try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
-        lines = res.stdout.strip().splitlines()
-        rows = []
-        now_ts = datetime.now(timezone.utc).isoformat()
-        for line in lines:
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 6:
-                rows.append({
-                    "timestamp": now_ts,
-                    "container": parts[0],
-                    "cpu_percent": parts[1].replace("%", "").strip(),
-                    "mem_usage_raw": parts[2].strip(),
-                    "mem_percent": parts[3].replace("%", "").strip(),
-                    "net_io": parts[4].strip(),
-                    "block_io": parts[5].strip()
-                })
-        return rows
-    except Exception:
-        return []
 
-def get_docker_stats_linux(containers):
-    format_str = "{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.MemPerc}},{{.NetIO}},{{.BlockIO}}"
-    cmd = ["docker", "stats", "--no-stream", f"--format={format_str}"] + containers
-    try:
-        res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True)
-        lines = res.stdout.strip().splitlines()
-        rows = []
-        now_ts = datetime.now(timezone.utc).isoformat()
-        for line in lines:
-            parts = [p.strip() for p in line.split(",")]
-            if len(parts) >= 6:
-                rows.append({
-                    "timestamp": now_ts,
-                    "container": parts[0],
-                    "cpu_percent": parts[1].replace("%", "").strip(),
-                    "mem_usage_raw": parts[2].strip(),
-                    "mem_percent": parts[3].replace("%", "").strip(),
-                    "net_io": parts[4].strip(),
-                    "block_io": parts[5].strip()
-                })
-        return rows
-    except Exception:
-        return []
-
-def get_process_stats_psutil(process_names):
-    """
-    Fallback for non-Docker environments (e.g. Google Colab / Native Linux).
-    Finds processes matching keywords and measures their CPU% and RAM.
-    """
-    if not psutil:
-        return []
-
-    rows = []
+def _parse_docker_stats_output(stdout_text: str, run_id: str) -> List[Dict[str, str]]:
+    lines = stdout_text.strip().splitlines()
+    rows: List[Dict[str, str]] = []
     now_ts = datetime.now(timezone.utc).isoformat()
-    
-    # Map containers to process search terms
-    # "gateway" -> name == 'gateway' or 'cmd/server'
-    # "ai-service" -> 'app.main' in cmdline or 'ai-service'
-    matched_procs = {}
-    for p in psutil.process_iter(['pid', 'name', 'cmdline']):
-        try:
-            cmd = " ".join(p.info['cmdline'] or [])
-            pname = p.info['name'] or ""
-            if "gateway" in process_names and ("gateway" in pname or "cmd/server" in cmd):
-                matched_procs["gateway"] = p
-            if "ai-service" in process_names and ("app.main" in cmd or "uvicorn" in cmd):
-                matched_procs["ai-service"] = p
-        except (psutil.NoSuchProcess, psutil.AccessDenied):
-            continue
-
-    for name in process_names:
-        proc = matched_procs.get(name)
-        if proc:
-            try:
-                cpu = proc.cpu_percent(interval=None)
-                mem_bytes = proc.memory_info().rss
-                mem_mb = mem_bytes / (1024 * 1024)
-                mem_perc = proc.memory_percent()
-                rows.append({
-                    "timestamp": now_ts,
-                    "container": name,
-                    "cpu_percent": f"{cpu:.2f}",
-                    "mem_usage_raw": f"{mem_mb:.2f}MiB",
-                    "mem_percent": f"{mem_perc:.2f}",
-                    "net_io": "N/A",
-                    "block_io": "N/A"
-                })
-            except Exception:
-                pass
+    for line in lines:
+        parts = [p.strip() for p in line.split(",")]
+        if len(parts) >= 7:
+            container_id, container_name, cpu_p, mem_usage, mem_p, net_io, block_io = parts[:7]
+            if not container_name or container_name == "--":
+                continue
+            rows.append({
+                "timestamp": now_ts,
+                "run_id": run_id,
+                "measurement_source": "docker_stats",
+                "container_id": container_id,
+                "container": container_name.lstrip("/"),
+                "cpu_percent": cpu_p.replace("%", "").strip(),
+                "mem_usage_raw": mem_usage.strip(),
+                "mem_percent": mem_p.replace("%", "").strip(),
+                "net_io": net_io.strip(),
+                "block_io": block_io.strip(),
+            })
     return rows
 
-def get_system_stats(containers):
-    # 1. Try Windows WSL Docker
+
+def get_docker_container_stats(containers: List[str], run_id: str = "") -> List[Dict[str, str]]:
+    """
+    Queries Docker container statistics strictly via `docker stats --no-stream`.
+    Does NOT fall back to host process monitoring (`psutil`), preserving container measurement validity.
+    """
+    format_str = "{{.ID}},{{.Name}},{{.CPUPerc}},{{.MemUsage}},{{.MemPerc}},{{.NetIO}},{{.BlockIO}}"
+    cmd_candidates = []
     if sys.platform == "win32":
-        stats = get_docker_stats_wsl(containers)
-        if stats:
-            return stats
-    # 2. Try Linux Docker
+        cmd_candidates.append(["wsl", "docker", "stats", "--no-stream", f"--format={format_str}"] + containers)
+        cmd_candidates.append(["docker", "stats", "--no-stream", f"--format={format_str}"] + containers)
     else:
-        stats = get_docker_stats_linux(containers)
-        if stats:
-            return stats
-    # 3. Fallback to process stats (Colab / Native Linux)
-    return get_process_stats_psutil(containers)
+        cmd_candidates.append(["docker", "stats", "--no-stream", f"--format={format_str}"] + containers)
+
+    for cmd in cmd_candidates:
+        try:
+            res = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, check=True, timeout=8)
+            rows = _parse_docker_stats_output(res.stdout, run_id=run_id)
+            if rows:
+                return rows
+        except Exception:
+            continue
+    return []
+
 
 def main():
     parser = argparse.ArgumentParser(description="Monitor Docker container resource utilization.")
@@ -146,49 +95,131 @@ def main():
     parser.add_argument("--interval", type=float, default=1.0, help="Sampling interval in seconds (default: 1.0)")
     parser.add_argument("--duration", type=int, default=0, help="Max duration in seconds (0 = run until stopped)")
     parser.add_argument("--stop-file", default="", help="Path to a stop flag file")
-    parser.add_argument("--containers", nargs="+", default=["gateway", "ai-service"], help="Containers to monitor")
+    parser.add_argument("--ready-file", default="", help="Path to a ready flag file touched after initial sample")
+    parser.add_argument("--run-id", default="", help="Unique benchmark execution/run identifier")
+    parser.add_argument("--containers", nargs="+", default=["gateway", "ai-service"], help="Docker containers to monitor")
     args = parser.parse_args()
 
     project_root = Path(__file__).resolve().parent.parent.parent
-    if args.output_dir:
-        output_dir = Path(args.output_dir)
-    else:
-        output_dir = project_root / "results" / "resources"
+    output_dir = Path(args.output_dir) if args.output_dir else (project_root / "results" / "resources")
     output_dir.mkdir(parents=True, exist_ok=True)
     output_file = output_dir / args.output
-    stop_file_path = Path(args.stop_file) if args.stop_file else None
+    meta_file = output_dir / f"{Path(args.output).stem}_meta.json"
 
-    print(f"[Resource Monitor] Monitoring containers: {args.containers}")
+    stop_file_path = Path(args.stop_file) if args.stop_file else None
+    ready_file_path = Path(args.ready_file) if args.ready_file else None
+    run_id = args.run_id or Path(args.output).stem
+
+    start_time_iso = datetime.now(timezone.utc).astimezone().isoformat()
+    print(f"[Resource Monitor] Run ID: {run_id}")
+    print(f"[Resource Monitor] Monitoring Docker containers: {args.containers}")
     print(f"[Resource Monitor] Interval: {args.interval}s, Output: {output_file}")
 
-    file_exists = output_file.exists()
-    f = open(output_file, mode="a", newline="", encoding="utf-8")
-    fieldnames = ["timestamp", "container", "cpu_percent", "mem_usage_raw", "mem_percent", "net_io", "block_io"]
-    writer = csv.DictWriter(f, fieldnames=fieldnames)
-    if not file_exists:
-        writer.writeheader()
+    fieldnames = [
+        "timestamp",
+        "run_id",
+        "measurement_source",
+        "container_id",
+        "container",
+        "cpu_percent",
+        "mem_usage_raw",
+        "mem_percent",
+        "net_io",
+        "block_io",
+    ]
 
-    start_time = time.time()
-    count = 0
+    f = open(output_file, mode="w", newline="", encoding="utf-8")
+    writer = csv.DictWriter(f, fieldnames=fieldnames)
+    writer.writeheader()
+    f.flush()
+
+    start_monotonic = time.monotonic()
+    total_rows = 0
+    sampling_ticks = 0
+    container_counts: Counter = Counter()
+    ready_signaled = False
 
     try:
         while not stop_requested:
+            tick_start = time.monotonic()
+            stats = get_docker_container_stats(args.containers, run_id=run_id)
+            if stats:
+                sampling_ticks += 1
+                for row in stats:
+                    writer.writerow(row)
+                    container_counts[row["container"]] += 1
+                f.flush()
+                total_rows += len(stats)
+
+            if not ready_signaled:
+                ready_signaled = True
+                if ready_file_path:
+                    ready_file_path.parent.mkdir(parents=True, exist_ok=True)
+                    ready_file_path.touch()
+
             if stop_file_path and stop_file_path.exists():
                 break
 
-            stats = get_system_stats(args.containers)
-            for row in stats:
-                writer.writerow(row)
-            f.flush()
-            count += len(stats)
-
-            if args.duration > 0 and (time.time() - start_time) >= args.duration:
+            if args.duration > 0 and (time.monotonic() - start_monotonic) >= args.duration:
                 break
 
-            time.sleep(args.interval)
+            elapsed_tick = time.monotonic() - tick_start
+            sleep_for = max(0.05, args.interval - elapsed_tick)
+            if stop_file_path:
+                # Poll stop_file in small increments so stopping is responsive
+                slept = 0.0
+                while slept < sleep_for and not stop_requested:
+                    if stop_file_path.exists():
+                        break
+                    step = min(0.1, sleep_for - slept)
+                    time.sleep(step)
+                    slept += step
+            else:
+                time.sleep(sleep_for)
     finally:
+        f.flush()
+        try:
+            os.fsync(f.fileno())
+        except OSError:
+            pass
         f.close()
-        print(f"[Resource Monitor] Stopped. Total samples collected: {count}")
+
+        end_time_iso = datetime.now(timezone.utc).astimezone().isoformat()
+        duration_sec = round(time.monotonic() - start_monotonic, 3)
+
+        has_all_requested = all(
+            any(req_c.lower() in obs_c.lower() for obs_c in container_counts)
+            for req_c in args.containers
+        )
+        status = "VALID" if (total_rows > 0 and has_all_requested) else "UNAVAILABLE"
+
+        meta_payload: Dict[str, Any] = {
+            "run_id": run_id,
+            "output_csv": str(output_file),
+            "measurement_source": "docker_stats" if total_rows > 0 else "UNAVAILABLE",
+            "status": status,
+            "containers_requested": args.containers,
+            "samples_per_container": dict(container_counts),
+            "sampling_ticks": sampling_ticks,
+            "total_rows": total_rows,
+            "sampling_interval_sec": args.interval,
+            "start_time": start_time_iso,
+            "end_time": end_time_iso,
+            "duration_sec": duration_sec,
+            "granularity_warning": (
+                "Short benchmark duration (< 3s) with 1s docker stats polling yields sparse samples."
+                if sampling_ticks < 3
+                else None
+            ),
+        }
+        with open(meta_file, mode="w", encoding="utf-8") as mf:
+            json.dump(meta_payload, mf, indent=2)
+
+        print(
+            f"[Resource Monitor] Stopped ({status}). Total rows: {total_rows} across {sampling_ticks} ticks "
+            f"({dict(container_counts)})"
+        )
+
 
 if __name__ == "__main__":
     main()

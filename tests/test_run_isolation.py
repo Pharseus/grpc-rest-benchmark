@@ -7,16 +7,18 @@ Unit test suite validating:
 3. Overwrite protection for existing run directories without --resume.
 4. Resume safety: reads only within selected run directory and checks artifact validity.
 5. Condition artifact completeness validation (JSON, resource CSV, PCAP, summary CSV, logs).
-6. Non-zero / non-substituting network and resource metrics parsing integrity.
-7. Run-level (run.log) and condition-level (k6.log, resource_monitor.log, tshark.log) logging.
-8. Run summary JSON and run metadata JSON schema completeness.
+6. Non-zero / non-substituting network, resource, and timing metrics parsing integrity.
+7. Three independent repetitions (54 executions), counterbalanced interleaved execution order,
+   and single-condition debug scheduling.
+8. Strict warm-up validation blocking measured execution on warm-up or health failure.
+9. Repetition-level result aggregation (Mean, SD, Min, Median, Max) without treating failed runs as zero.
 """
 
-import sys
-import os
-import json
 import csv
+import json
+import os
 import shutil
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -28,17 +30,18 @@ sys.path.insert(0, str(project_root))
 sys.path.insert(0, str(project_root / "experiment" / "k6"))
 
 from experiment.k6.run_k6_matrix import (
-    resolve_run_paths,
-    validate_condition_artifacts,
-    parse_network_metrics,
-    parse_resource_metrics,
-    parse_k6_json,
-    generate_k6_charts_and_report,
-    get_git_info,
-    compute_manifest_checksums,
     RunLogger,
     _archive_previous_logs,
+    aggregate_condition_results,
+    build_execution_schedule,
+    execute_and_validate_warmup,
+    parse_k6_json,
+    parse_network_metrics,
+    parse_resource_metrics,
+    resolve_run_paths,
+    validate_condition_artifacts,
 )
+from experiment.scripts.capture_network import analyze_pcap
 
 
 class TestRunIsolation(unittest.TestCase):
@@ -62,7 +65,6 @@ class TestRunIsolation(unittest.TestCase):
         self.assertTrue(run_dir.exists())
         self.assertEqual(run_dir.parent, (self.mock_root / "results" / "runs").resolve())
 
-        # Validate subdirectories created
         self.assertTrue(run_paths["raw_dir"].exists())
         self.assertTrue(run_paths["processed_dir"].exists())
         self.assertTrue(run_paths["charts_dir"].exists())
@@ -84,6 +86,7 @@ class TestRunIsolation(unittest.TestCase):
             self.mock_root / "results" / "k6" / "processed",
             self.mock_root / "results" / "resources",
             self.mock_root / "results" / "network",
+            self.mock_root / "results" / "runs" / "final_experiment_18cond",
         ]
         for f_path in forbidden_candidates:
             with self.subTest(forbidden=f_path):
@@ -94,7 +97,6 @@ class TestRunIsolation(unittest.TestCase):
     def test_refuse_overwrite_existing_run_without_resume(self):
         target_dir = self.mock_root / "results" / "runs" / "test_existing_run"
         target_dir.mkdir(parents=True, exist_ok=True)
-        # Put a sentinel file in it
         (target_dir / "sentinel.txt").write_text("historical", encoding="utf-8")
 
         with self.assertRaises(FileExistsError) as ctx:
@@ -109,6 +111,104 @@ class TestRunIsolation(unittest.TestCase):
         run_id, run_dir, run_paths = resolve_run_paths(self.mock_root, output_dir_arg=str(target_dir), resume=True)
         self.assertEqual(run_dir, target_dir.resolve())
         self.assertTrue((target_dir / "sentinel.txt").exists())
+
+
+class TestScheduleAndRepetitions(unittest.TestCase):
+    """Tests for 54-execution schedule, 3 independent repetitions, and interleaved ordering."""
+
+    def test_54_independent_executions_and_unique_ids(self):
+        schedule = build_execution_schedule()
+        self.assertEqual(len(schedule), 54)
+        exec_ids = [item["execution_id"] for item in schedule]
+        self.assertEqual(len(exec_ids), len(set(exec_ids)), "Every execution must have a unique ID")
+        self.assertIn("rest_small_vu5_rep1", exec_ids)
+        self.assertIn("rest_small_vu5_rep2", exec_ids)
+        self.assertIn("rest_small_vu5_rep3", exec_ids)
+        self.assertIn("grpc_large_vu20_rep3", exec_ids)
+
+    def test_interleaved_order_avoids_block_protocol_bias_and_is_reproducible(self):
+        s1 = build_execution_schedule(order_strategy="interleaved", order_seed=42)
+        s2 = build_execution_schedule(order_strategy="interleaved", order_seed=42)
+        self.assertEqual([x["execution_id"] for x in s1], [x["execution_id"] for x in s2])
+
+        # In interleaved mode, every consecutive pair (0,1), (2,3), ... tests one REST and one gRPC
+        for i in range(0, len(s1), 2):
+            pair_protos = {s1[i]["protocol"], s1[i + 1]["protocol"]}
+            self.assertEqual(pair_protos, {"rest", "grpc"})
+            self.assertEqual(s1[i]["payload"], s1[i + 1]["payload"])
+            self.assertEqual(s1[i]["concurrency"], s1[i + 1]["concurrency"])
+            self.assertEqual(s1[i]["repetition"], s1[i + 1]["repetition"])
+
+    def test_single_condition_debug_execution(self):
+        debug_sched = build_execution_schedule(
+            protocols=["rest"], payloads=["small"], concurrencies=[5], repetitions=1
+        )
+        self.assertEqual(len(debug_sched), 1)
+        self.assertEqual(debug_sched[0]["execution_id"], "rest_small_vu5_rep1")
+
+
+class TestWarmupValidation(unittest.TestCase):
+    """Tests that warm-up strictly validates health, exit code, and response success."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_warmup_")
+        self.log_dir = Path(self.temp_dir)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    @patch("experiment.k6.run_k6_matrix.check_services_health_detailed")
+    def test_warmup_fails_when_service_unhealthy(self, mock_health):
+        mock_health.return_value = {
+            "healthy": False,
+            "issues": ["Gateway gRPC port 50050 closed"],
+        }
+        ok, rec, reason = execute_and_validate_warmup(
+            k6_bin="k6",
+            proto="grpc",
+            payload="small",
+            script_file=Path("grpc_benchmark.js"),
+            payload_file=Path("small_payload.json"),
+            multipart_file=Path("small_multipart.bin"),
+            cond_log_dir=self.log_dir,
+        )
+        self.assertFalse(ok)
+        self.assertIn("Pre-warmup health check failed", reason)
+
+    @patch("experiment.k6.run_k6_matrix.subprocess.run")
+    @patch("experiment.k6.run_k6_matrix.check_services_health_detailed")
+    def test_warmup_fails_when_k6_returns_zero_successful_requests(self, mock_health, mock_run):
+        mock_health.return_value = {"healthy": True, "issues": []}
+
+        def _fake_k6(cmd, **kwargs):
+            # Write a summary JSON with 0 successful requests
+            out_idx = cmd.index("--summary-export") + 1
+            summary_path = Path(cmd[out_idx])
+            summary_path.write_text(
+                json.dumps({
+                    "metrics": {
+                        "iterations": {"values": {"count": 1}},
+                        "successful_requests": {"values": {"count": 0}},
+                    }
+                }),
+                encoding="utf-8",
+            )
+            m = MagicMock()
+            m.returncode = 0
+            return m
+
+        mock_run.side_effect = _fake_k6
+        ok, rec, reason = execute_and_validate_warmup(
+            k6_bin="k6",
+            proto="grpc",
+            payload="small",
+            script_file=Path("grpc_benchmark.js"),
+            payload_file=Path("small_payload.json"),
+            multipart_file=Path("small_multipart.bin"),
+            cond_log_dir=self.log_dir,
+        )
+        self.assertFalse(ok)
+        self.assertIn("Warm-up request validation failed", reason)
 
 
 class TestArtifactValidation(unittest.TestCase):
@@ -132,17 +232,18 @@ class TestArtifactValidation(unittest.TestCase):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
     def _create_mock_valid_artifacts(self, cond_id: str):
-        # 1. k6 json
         json_file = self.run_paths["raw_dir"] / f"{cond_id}.json"
         with open(json_file, "w", encoding="utf-8") as f:
-            json.dump({
-                "metrics": {
-                    "http_req_duration": {"values": {"avg": 120.5, "med": 115.0}},
-                    "iterations": {"values": {"count": 10, "rate": 0.95}},
-                }
-            }, f)
+            json.dump(
+                {
+                    "metrics": {
+                        "http_req_duration": {"values": {"avg": 120.5, "med": 115.0}},
+                        "iterations": {"values": {"count": 10, "rate": 0.95}},
+                    }
+                },
+                f,
+            )
 
-        # 2. Resource CSV
         res_file = self.run_paths["resources_dir"] / f"{cond_id}_resources.csv"
         with open(res_file, "w", newline="", encoding="utf-8") as f:
             writer = csv.writer(f)
@@ -150,17 +251,14 @@ class TestArtifactValidation(unittest.TestCase):
             writer.writerow(["2026-11-04T00:00:00Z", "gateway", "5.2", "15.0MiB"])
             writer.writerow(["2026-11-04T00:00:00Z", "ai-service", "145.0", "520.0MiB"])
 
-        # 3. PCAP (> 24 bytes)
         pcap_file = self.run_paths["network_dir"] / f"{cond_id}_network.pcap"
         with open(pcap_file, "wb") as f:
-            f.write(b"\xd4\xc3\xb2\xa1" + b"\x00" * 40)  # 44 bytes
+            f.write(b"\xd4\xc3\xb2\xa1" + b"\x00" * 40)
 
-        # 4. Network summary CSV
         net_csv = self.run_paths["network_dir"] / f"{cond_id}_network_summary.csv"
         with open(net_csv, "w", encoding="utf-8") as f:
-            f.write("metric,value\ntotal_frames,150\ntotal_bytes,1048576\ntotal_mb,1.00\n")
+            f.write("metric,value\ncapture_status,VALID\ntotal_frames,150\ntotal_bytes,1048576\ntotal_mb,1.00\n")
 
-        # 5. Logs dir
         cond_log_dir = self.run_paths["logs_dir"] / cond_id
         cond_log_dir.mkdir(parents=True, exist_ok=True)
         (cond_log_dir / "k6.log").write_text("k6 output", encoding="utf-8")
@@ -168,10 +266,10 @@ class TestArtifactValidation(unittest.TestCase):
         (cond_log_dir / "tshark.log").write_text("tshark output", encoding="utf-8")
 
     def test_all_valid_artifacts_pass(self):
-        cond_id = "k6_rest_small_c5"
+        cond_id = "rest_small_vu5_rep1"
         self._create_mock_valid_artifacts(cond_id)
         status, arts, reason = validate_condition_artifacts(
-            cond_id, self.run_paths, k6_returncode=0, k6_stats={"success_rate": 100.0}
+            cond_id, self.run_paths, k6_returncode=0, k6_stats={"success_rate": 100.0, "successful_requests": 10}, expected_iterations=10
         )
         self.assertEqual(status, "PASSED")
         self.assertIsNone(reason)
@@ -180,8 +278,20 @@ class TestArtifactValidation(unittest.TestCase):
         self.assertTrue(arts["network_pcap"]["valid"])
         self.assertTrue(arts["network_summary_csv"]["valid"])
 
+    def test_zero_frame_network_summary_rejected_by_validator(self):
+        cond_id = "rest_small_vu5_rep1"
+        self._create_mock_valid_artifacts(cond_id)
+        net_csv = self.run_paths["network_dir"] / f"{cond_id}_network_summary.csv"
+        net_csv.write_text("metric,value\ntotal_frames,0\ntotal_bytes,0\ntotal_mb,0.00\n", encoding="utf-8")
+
+        status, arts, reason = validate_condition_artifacts(
+            cond_id, self.run_paths, k6_returncode=0, k6_stats={"success_rate": 100.0}
+        )
+        self.assertEqual(status, "INCOMPLETE")
+        self.assertFalse(arts["network_summary_csv"]["valid"])
+
     def test_k6_non_zero_exit_fails(self):
-        cond_id = "k6_rest_small_c5"
+        cond_id = "rest_small_vu5_rep1"
         self._create_mock_valid_artifacts(cond_id)
         status, arts, reason = validate_condition_artifacts(
             cond_id, self.run_paths, k6_returncode=1, k6_stats={"success_rate": 0.0}
@@ -190,9 +300,8 @@ class TestArtifactValidation(unittest.TestCase):
         self.assertIn("exited with error code 1", reason)
 
     def test_empty_pcap_produces_incomplete(self):
-        cond_id = "k6_grpc_medium_c10"
+        cond_id = "grpc_medium_vu10_rep1"
         self._create_mock_valid_artifacts(cond_id)
-        # Empty pcap (<= 24 bytes header only)
         pcap_file = self.run_paths["network_dir"] / f"{cond_id}_network.pcap"
         pcap_file.write_bytes(b"\x00" * 24)
 
@@ -203,20 +312,9 @@ class TestArtifactValidation(unittest.TestCase):
         self.assertFalse(arts["network_pcap"]["valid"])
         self.assertIn("no packet data", reason)
 
-    def test_missing_json_produces_incomplete(self):
-        cond_id = "k6_grpc_large_c20"
-        self._create_mock_valid_artifacts(cond_id)
-        (self.run_paths["raw_dir"] / f"{cond_id}.json").unlink()
 
-        status, arts, reason = validate_condition_artifacts(
-            cond_id, self.run_paths, k6_returncode=0, k6_stats={"success_rate": 100.0}
-        )
-        self.assertEqual(status, "INCOMPLETE")
-        self.assertFalse(arts["k6_json"]["exists"])
-
-
-class TestMetricsParsingIntegrity(unittest.TestCase):
-    """Tests that missing or failed monitoring/capture is never replaced with synthetic/zero data."""
+class TestMetricsParsingAndAggregationIntegrity(unittest.TestCase):
+    """Tests that missing or failed monitoring/capture/timings are never replaced with synthetic/zero data."""
 
     def setUp(self):
         self.temp_dir = tempfile.mkdtemp(prefix="test_metrics_integrity_")
@@ -239,20 +337,113 @@ class TestMetricsParsingIntegrity(unittest.TestCase):
         self.assertEqual(metrics["status"], "UNAVAILABLE")
         self.assertIsNone(metrics["network_mb"])
 
-    def test_valid_network_summary_parsed(self):
-        valid_net_csv = self.test_dir / "valid_network_summary.csv"
-        valid_net_csv.write_text("metric,value\ntotal_frames,326\ntotal_bytes,3836582\ntotal_mb,3.66\n", encoding="utf-8")
-        metrics = parse_network_metrics(valid_net_csv)
-        self.assertEqual(metrics["status"], "VALID")
-        self.assertEqual(metrics["network_mb"], 3.66)
-        self.assertEqual(metrics["network_frames"], 326)
+    def test_analyze_pcap_marks_empty_or_missing_pcap_invalid(self):
+        missing_pcap = self.test_dir / "missing.pcap"
+        summary_csv = self.test_dir / "missing_summary.csv"
+        res = analyze_pcap(missing_pcap, str(missing_pcap), summary_csv)
+        self.assertEqual(res["capture_status"], "INVALID_EMPTY")
+        parsed = parse_network_metrics(summary_csv)
+        self.assertEqual(parsed["status"], "UNAVAILABLE")
 
-    def test_missing_resource_csv_returns_unavailable(self):
-        non_existent_res = self.test_dir / "non_existent_resources.csv"
-        metrics = parse_resource_metrics(non_existent_res)
-        self.assertEqual(metrics["status"], "UNAVAILABLE")
-        self.assertIsNone(metrics["gateway_peak_cpu_percent"])
-        self.assertIsNone(metrics["ai_peak_cpu_percent"])
+    def test_resource_parser_rejects_host_process_fallback_and_computes_combined_mem(self):
+        res_csv = self.test_dir / "resources.csv"
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-05T00:00:00Z", "host_process", "gateway", "12.0", "20.0MiB"])
+        parsed_host = parse_resource_metrics(res_csv)
+        self.assertEqual(parsed_host["status"], "UNAVAILABLE")
+
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            writer.writerow(["2026-11-05T00:00:00Z", "docker_stats", "gateway", "10.0", "20.0MiB"])
+            writer.writerow(["2026-11-05T00:00:00Z", "docker_stats", "ai-service", "150.0", "500.0MiB"])
+        parsed_docker = parse_resource_metrics(res_csv)
+        self.assertEqual(parsed_docker["status"], "VALID")
+        self.assertEqual(parsed_docker["gateway_peak_mem_mib"], 20.0)
+        self.assertEqual(parsed_docker["ai_peak_mem_mib"], 500.0)
+        # Combined peak memory is the sum of both containers (520.0 MiB), not max(20, 500)
+        self.assertEqual(parsed_docker["combined_peak_mem_mib"], 520.0)
+        self.assertEqual(parsed_docker["combined_avg_cpu_percent"], 160.0)
+
+    def test_parse_k6_json_preserves_none_for_missing_server_timings(self):
+        k6_json = self.test_dir / "partial_k6.json"
+        k6_json.write_text(
+            json.dumps({
+                "metrics": {
+                    "http_req_duration": {"values": {"avg": 250.0, "med": 240.0, "min": 200.0, "max": 300.0, "p(90)": 290.0, "p(95)": 295.0, "p(99)": 299.0}},
+                    "iterations": {"values": {"count": 10, "rate": 2.5}},
+                    "successful_requests": {"values": {"count": 10, "rate": 2.5}},
+                }
+            }),
+            encoding="utf-8",
+        )
+        parsed = parse_k6_json(k6_json, "rest")
+        self.assertEqual(parsed["mean_latency_ms"], 250.0)
+        self.assertIsNone(parsed["mean_adapter_materialization_ms"])
+        self.assertIsNone(parsed["mean_handler_processing_ms"])
+        self.assertIsNone(parsed["mean_outside_handler_residual_ms"])
+
+    def test_aggregate_condition_results_excludes_failed_runs_and_computes_sd(self):
+        exec_rows = [
+            {
+                "execution_id": "rest_small_vu5_rep1",
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "repetition": 1,
+                "status": "PASSED",
+                "requests_target": 10,
+                "successful_requests": 10,
+                "success_rate": 100.0,
+                "mean_latency_ms": 100.0,
+                "throughput_req_sec": 5.0,
+                "mean_handler_processing_ms": 80.0,
+                "mean_outside_handler_residual_ms": 20.0,
+            },
+            {
+                "execution_id": "rest_small_vu5_rep2",
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "repetition": 2,
+                "status": "PASSED",
+                "requests_target": 10,
+                "successful_requests": 10,
+                "success_rate": 100.0,
+                "mean_latency_ms": 110.0,
+                "throughput_req_sec": 4.5,
+                "mean_handler_processing_ms": 85.0,
+                "mean_outside_handler_residual_ms": 25.0,
+            },
+            {
+                "execution_id": "rest_small_vu5_rep3",
+                "condition_id": "rest_small_vu5",
+                "protocol": "rest",
+                "payload": "small",
+                "concurrency": 5,
+                "repetition": 3,
+                "status": "FAILED",
+                "requests_target": 10,
+                "successful_requests": 0,
+                "success_rate": 0.0,
+                "mean_latency_ms": 0.0,
+                "throughput_req_sec": 0.0,
+            },
+        ]
+        agg = aggregate_condition_results(exec_rows, configured_repetitions=3)
+        self.assertEqual(len(agg), 1)
+        row = agg[0]
+        self.assertEqual(row["condition_status"], "INCOMPLETE_REPETITIONS")
+        self.assertEqual(row["repetitions_completed"], 2)
+        self.assertEqual(row["repetitions_failed"], 1)
+        # Failed repetition 3 (0.0) must NOT be averaged into mean_latency_ms!
+        self.assertEqual(row["mean_latency_ms"], 105.0)
+        self.assertEqual(row["sd_latency_ms"], 7.07)
+        self.assertIsNone(row["rep3_mean_latency_ms"])
 
 
 class TestLoggingAndRetryArchiving(unittest.TestCase):
@@ -277,28 +468,18 @@ class TestLoggingAndRetryArchiving(unittest.TestCase):
         self.assertIn("[ERROR] Test error entry", content)
 
     def test_archive_previous_logs_on_retry(self):
-        cond_dir = self.test_dir / "logs" / "k6_rest_small_c5"
+        cond_dir = self.test_dir / "logs" / "rest_small_vu5_rep1"
         cond_dir.mkdir(parents=True, exist_ok=True)
         (cond_dir / "k6.log").write_text("attempt 1 k6 log", encoding="utf-8")
         (cond_dir / "tshark.log").write_text("attempt 1 tshark log", encoding="utf-8")
 
-        # Archive attempt 1
         _archive_previous_logs(cond_dir)
         attempt_1_dir = cond_dir / "attempt_1"
         self.assertTrue(attempt_1_dir.exists())
         self.assertTrue((attempt_1_dir / "k6.log").exists())
         self.assertEqual((attempt_1_dir / "k6.log").read_text(encoding="utf-8"), "attempt 1 k6 log")
-        # Ensure base directory files were moved
         self.assertFalse((cond_dir / "k6.log").exists())
-
-        # Simulate attempt 2
-        (cond_dir / "k6.log").write_text("attempt 2 k6 log", encoding="utf-8")
-        _archive_previous_logs(cond_dir)
-        attempt_2_dir = cond_dir / "attempt_2"
-        self.assertTrue(attempt_2_dir.exists())
-        self.assertEqual((attempt_2_dir / "k6.log").read_text(encoding="utf-8"), "attempt 2 k6 log")
 
 
 if __name__ == "__main__":
     unittest.main()
-

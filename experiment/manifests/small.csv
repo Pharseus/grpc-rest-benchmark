@@ -1,8 +1,9 @@
-path,category,size_bytes
-Vehicles/Auto Rickshaws/Auto Rickshaw (124).jpg,Auto Rickshaws,116745
-Vehicles/Auto Rickshaws/Auto Rickshaw (576).jpg,Auto Rickshaws,125550
-Vehicles/Motorcycles/Motorcycle (485).jpg,Motorcycles,154802
-Vehicles/Motorcycles/Motorcycle (733).jpg,Motorcycles,111670
-Vehicles/Planes/Plane (372).jpg,Planes,129119
-Vehicles/Ships/Ship (73).jpg,Ships,156753
-Vehicles/Trains/Train (597).jpg,Trains,157199
+path,category,size_bytes,sha256,selection_seed,total_selected_images,total_payload_bytes,target_bytes,abs_diff_bytes,pct_deviation
+Vehicles/Auto Rickshaws/Auto Rickshaw (543).png,Auto Rickshaws,344820,79598cd2ff0cc17347ec6e1f1a4cb05a8912177e817d4f8a9f8c706f462054e1,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Bikes/Bike (227).jpg,Bikes,9393,d5a2e11e66f803b44f342be4ad4d06d8b36fda918d58997b958cf7994aba6e21,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Cars/Car (334).jpg,Cars,4389,a3b04d89ed0d345ccb42497b6f7c8dd6a7f7d6c9a612bc76f69b8e67961fac16,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Cars/Car (605).jpg,Cars,2179,28a594075404bbeef2ef6b84dffe7a31fc233eaab9fd45634447cc072af6a4c4,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Motorcycles/Motorcycle (704).jpg,Motorcycles,10449,0efbc2547a32838f8fd0e9fbc50c63021eab14eeb9b032fb5bfeec46a6085d01,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Planes/Plane (764).jpg,Planes,174786,9660c99c862ccc4ab633de48de7518b0364e2ce323727e26b4e1f990638e7151,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Ships/Ship (212).jpg,Ships,401207,c431623b6c8c7ed71328b852d77fd2f9923b735a2d0e0e7f4837240ab75f3364,1000042,8,1000000,1000000,0,0.000000
+Vehicles/Trains/Train (222).png,Trains,52777,f9e1f5f61ff2a1751357d3bb0a9d49cc0e7d1382f056cead42f22250942bb126,1000042,8,1000000,1000000,0,0.000000

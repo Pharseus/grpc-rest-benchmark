@@ -1,15 +1,15 @@
-path,category,size_bytes
-Vehicles/Auto Rickshaws/Auto Rickshaw (294).jpg,Auto Rickshaws,182178
-Vehicles/Auto Rickshaws/Auto Rickshaw (497).jpg,Auto Rickshaws,265182
-Vehicles/Auto Rickshaws/Auto Rickshaw (554).jpg,Auto Rickshaws,89174
-Vehicles/Motorcycles/Motorcycle (429).jpg,Motorcycles,129088
-Vehicles/Motorcycles/Motorcycle (682).jpg,Motorcycles,158828
-Vehicles/Motorcycles/Motorcycle (72).jpg,Motorcycles,184378
-Vehicles/Planes/Plane (151).jpg,Planes,101544
-Vehicles/Planes/Plane (513).jpg,Planes,211588
-Vehicles/Planes/Plane (541).jpg,Planes,136991
-Vehicles/Ships/Ship (476).jpg,Ships,196788
-Vehicles/Ships/Ship (756).jpg,Ships,187419
-Vehicles/Ships/Ship (779).jpg,Ships,199547
-Vehicles/Trains/Train (175).jpg,Trains,82048
-Vehicles/Trains/Train (257).jpg,Trains,231423
+path,category,size_bytes,sha256,selection_seed,total_selected_images,total_payload_bytes,target_bytes,abs_diff_bytes,pct_deviation
+Vehicles/Auto Rickshaws/Auto Rickshaw (127).jpg,Auto Rickshaws,9398,3e1d5c217fbc0acb154020edf12e03a0eb0a6a8b8740c9a6744dca0c5cf4a55a,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Auto Rickshaws/Auto Rickshaw (154).jpg,Auto Rickshaws,183119,9ca5a709185005420a7d90322c15e686ea56f66dd80f35e817c8e3b1a0bb2108,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Bikes/Bike (424).jpg,Bikes,7967,802dad8e73ce556838078fab3ac549e6d76857ced41d5c0eee7dac84806e2910,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Bikes/Bike (554).jpg,Bikes,7446,1266c5755ec68c9ffb6068bc99b48c8953045e13498e48b73251bc5c02ae4abc,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Bikes/Bike (695).jpg,Bikes,9547,5981bade04d960537f312bdded6f151eb755435876d4a5a94fc8a517e6c89143,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Cars/Car (600).jpg,Cars,9915,00289ff7c6f68282cb27295ec1b3eafddea570c1d7c516d55d8ac07780deed5f,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Motorcycles/Motorcycle (444).jpg,Motorcycles,5303,c083ae57710fd820e2f8182985234cbf87ec23c73787dbdb88d16d031820809e,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Motorcycles/Motorcycle (699).jpg,Motorcycles,7409,7dbcdbc6dd45a063172831bc22d5f1b67a7095efa112ebdb333dac0421dde4cf,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Planes/Plane (146).jpg,Planes,151759,53ca3ea9b39fa6b476a8ebff745628e0f5239f17006869bf9eab791e80230452,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Planes/Plane (665).jpg,Planes,568107,97f9973aec1b1cd925ecda7d6b76ccaefd2add5afd752aa8352617cfd3559ff8,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Ships/Ship (525).jpg,Ships,119286,ba52b9e3b6c3e4c1471ea20b38bb53174cc33615066fdf2d6a003eec21c547fb,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Ships/Ship (619).jpg,Ships,396942,f8212804eba2c52f0e7c16b15ca23c55568931620273409c1c0e12ac911feeb2,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Trains/Train (110).jpg,Trains,28102,0185a279daa90de5d24f2e29324d153ba286aeb7e0ed517a22166cea6fadb099,2000042,14,2000000,2000000,0,0.000000
+Vehicles/Trains/Train (717).jpg,Trains,495700,fd6f4861e64bf7d479fa01e79cad167d364fff88e650a24ad16de305f12f2171,2000042,14,2000000,2000000,0,0.000000

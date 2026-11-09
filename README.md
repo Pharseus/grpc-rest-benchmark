@@ -15,7 +15,7 @@ The primary research objective is to empirically evaluate communication protocol
   - **REST**: HTTP/1.1 with binary multipart/form-data payload.
   - **gRPC**: HTTP/2 with Protocol Buffers (`bytes` payload fields).
 - **Controlled Variables**:
-  - Exact image dataset and binary payloads (7, 14, 21 images).
+  - Exact image dataset and binary payloads (`small`: 8 images / 1,000,000 B; `medium`: 14 images / 2,000,000 B; `large`: 20 images / 3,000,000 B across all 7 vehicle categories).
   - Pretrained model instance (`microsoft/resnet-50`, CPU, batch size 16).
   - Image decoding (Pillow) and preprocessing (Hugging Face `AutoImageProcessor`).
   - **Standardized Shared Inference Execution**: Both protocol adapters submit work to the same in-memory FIFO scheduler, with identical queue capacity, worker configuration, admission/overload policies, and timing boundaries.
@@ -134,11 +134,13 @@ Load Generator (Grafana k6)
 │   └── resources/              # Docker resource utilization time-series CSVs
 │
 └── tests/
-    ├── test_timing_integrity.py # Automated scheduler, queue wait & boundary unit test
-    └── test_adapters_smoke.py   # Cross-adapter smoke test & overload error mapping test
+    ├── test_payload_selection.py # Payload optimization, SHA-256 & REST/gRPC parity unit tests
+    ├── test_run_isolation.py     # Repetitions, schedule, warm-up & artifact validation unit tests
+    ├── test_timing_integrity.py  # Automated scheduler, queue wait & boundary unit test
+    └── test_adapters_smoke.py    # Cross-adapter smoke test & overload error mapping test
 ```
 
-> **Documentation Notice**: Documents `AGENTS.md` and `BLUEPRINT.md` are currently retained in deleted status in the working tree pending final methodology alignment.
+> **Documentation Synchronization**: Governance and architecture specifications are maintained in `AGENTS.md`, `BLUEPRINT.md`, `EXPERIMENT_SPECIFICATION.md`, and `TASKS/FINAL_EXPERIMENT_AUDIT.md`.
 
 ---
 
@@ -208,22 +210,25 @@ CLIENT (k6): http_req_duration / grpc_req_duration (End-to-End Latency)
 - **Framework Wire Serialization / Deserialization**: Low-level ASGI/Starlette parsing for REST, gRPC C-core Protobuf packing/unpacking for gRPC.
 - **Socket I/O & Network Transit**: OS socket buffers, Docker bridge network latency, TCP transmission time.
 - **Gateway Reverse Proxy Overhead**: Go Gateway connection pooling, forwarding, and reverse proxying.
-- **`mean_network_transit_ms` (Estimated Response-Time Residual)**: Calculated as $\text{k6\_duration} - \text{handler\_processing\_ms}$. It is an upper-bound residual encompassing all elements outside `handler_processing_ms`.
+- **`mean_outside_handler_residual_ms` (Estimated Outside-Handler Residual)**: Calculated as $\text{k6\_duration} - \text{handler\_processing\_ms}$ (retained with legacy CSV alias `mean_network_transit_ms` for backwards compatibility). It is an upper-bound residual encompassing all elements outside `handler_processing_ms`, not pure physical wire propagation time.
 
 ---
 
-## 7. Experimental Configuration (18 Conditions)
+## 7. Experimental Configuration (18 Conditions × 3 Repetitions = 54 Executions)
 
-| Payload | Manifest | Image Count | Exact Bytes | Approximate Size | Selection Method |
-|---|---|---:|---:|---|---|
-| **Small** | `small.csv` | 7 | 951,838 bytes | ~0.95 MB (0.91 MiB) | Deterministic sampling across categories (seed=49) |
-| **Medium** | `medium.csv` | 14 | 2,356,176 bytes | ~2.36 MB (2.25 MiB) | Deterministic sampling across categories (seed=56) |
-| **Large** | `large.csv` | 21 | 3,161,849 bytes | ~3.16 MB (3.02 MiB) | Deterministic sampling across categories (seed=63) |
+| Payload | Manifest | Image Count | Target Bytes | Selected Bytes | Abs Diff | Deviation | Selection Method |
+|---|---|---:|---:|---:|---:|---:|---|
+| **Small** | `small.csv` | 8 | 1,000,000 B | 1,000,000 B | 0 B | 0.000000% | Meet-in-the-Middle subset-sum across all 7 categories (seed=1000042) |
+| **Medium** | `medium.csv` | 14 | 2,000,000 B | 2,000,000 B | 0 B | 0.000000% | Meet-in-the-Middle subset-sum across all 7 categories (seed=2000042) |
+| **Large** | `large.csv` | 20 | 3,000,000 B | 3,000,000 B | 0 B | 0.000000% | Meet-in-the-Middle subset-sum across all 7 categories (seed=3000042) |
 
+- **Protocols**: REST (`HTTP/1.1 multipart/form-data`), gRPC (`HTTP/2 Protocol Buffers bytes`)
 - **Concurrencies**: 5, 10, 20 Virtual Users (VUs)
-- **Requests per condition**: $\max(\text{requests}, \text{conc})$ (VU 5: 10, VU 10: 10, VU 20: 20)
-- **Cooldown**: 30-second stabilization pause between conditions
-- **Warm-Up**: 1 synthetic request per condition
+- **Independent Repetitions**: 3 (`--repetitions 3`) -> `2 × 3 × 3 × 3 = 54` independent benchmark executions (`{proto}_{payload}_vu{conc}_rep{rep}`)
+- **Execution Order**: Reproducible counterbalanced interleaving (`--execution-order interleaved --order-seed 42`) alternating REST and gRPC pairs across repetitions
+- **Measured Iterations per Execution**: Fixed-iteration closed-model workload (`max(requests, conc)`: VU 5 = 10, VU 10 = 10, VU 20 = 20 requests)
+- **Cooldown**: 30-second stabilization pause between executions, followed by active readiness verification (`/ready`)
+- **Warm-Up**: 1 strictly validated request per execution prior to starting resource/network monitors (marks execution `FAILED` and halts measurement if warm-up fails)
 
 ---
 
@@ -241,12 +246,21 @@ curl http://localhost:8000/ready
 
 ### 8.2 Running Automated Tests
 ```bash
-# Timing integrity & scheduler concurrency unit test
-python tests/test_timing_integrity.py
+# Payload selection, run isolation, and scheduler timing integrity unit tests
+python -m unittest tests/test_payload_selection.py tests/test_run_isolation.py tests/test_timing_integrity.py -v
 
 # Cross-adapter smoke test & overload error mapping test
 python tests/test_adapters_smoke.py
 
 # Go Gateway tests
 cd gateway && go test -v ./... && cd ..
+```
+
+### 8.3 Running the Benchmark
+```bash
+# Single-condition debug execution (1 repetition)
+python experiment/k6/run_k6_matrix.py --run-id debug_smoke --protocols rest --payloads small --concurrencies 5 --repetitions 1
+
+# Full 54-execution final benchmark (18 conditions × 3 repetitions)
+python run_experiment.py --run-id final_experiment_54runs --repetitions 3 --execution-order interleaved --order-seed 42
 ```

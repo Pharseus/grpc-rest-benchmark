@@ -863,3 +863,15 @@ Do not commit or push changes unless explicitly requested.
 Prioritize methodological correctness over code cleverness.
 
 **The final goal is not merely to make the benchmark code run. It is to make every measurement explainable, every experimental condition reproducible, and every statement in the repository defensible during thesis supervision and examination.**
+
+---
+
+# 14. Post-Audit Implementation Resolution Summary
+
+All items identified in this audit and the Final Experiment Readiness specification have been resolved in the repository:
+
+1. **Three Independent Repetitions (54 Executions)**: Implemented in `experiment/k6/run_k6_matrix.py` and `run_experiment.py` (`--repetitions 3`, `--execution-order interleaved`, `--order-seed 42`), generating unique execution IDs (`{proto}_{payload}_vu{conc}_rep{rep}`) with two-tier aggregation (`k6_raw_executions_summary.csv` and `k6_condition_aggregated_summary.csv`).
+2. **Strict Warm-Up Gate**: `execute_and_validate_warmup` validates service readiness (`/ready`), k6 return code, and `successful_requests >= 1` before starting monitors or measured iterations. Failed warm-ups halt the condition and record `FAILED`.
+3. **Exact Decimal MB Payload Selection**: `experiment/scripts/generate_manifests.py` uses deterministic Meet-in-the-Middle subset-sum optimization (`SEED = 42`) across all 5,587 valid images (7 categories) in `inventory.csv`, achieving `0` bytes deviation (`0.000000%`) for `small.csv` (`1,000,000` B, 8 images), `medium.csv` (`2,000,000` B, 14 images), and `large.csv` (`3,000,000` B, 20 images).
+4. **Network & Resource Monitor Synchronization**: `capture_network.py` (BPF port filter `8000/8001` or `50050/50051`, targeted `pkill -INT -f`, PCAP header readiness check) and `monitor_resources.py` (direct `docker stats` without host `psutil` fallback) synchronize with `run_k6_matrix.py` via `--ready-file` before k6 starts.
+5. **Timing Metric Integrity**: Fixed `server_total_ms` in `rest_benchmark.js` and `grpc_benchmark.js` to record `t.total_ms` distinctly from `server_handler_processing_ms`, removed `|| 0` substitution, and documented `mean_outside_handler_residual_ms`.

@@ -52,7 +52,14 @@ def send_rest_request(url: str, items: list):
             print(f"[REST Client] Bytes received by AI: {data.get('bytes_received'):,} bytes")
             if "timing" in data:
                 t = data["timing"]
-                print(f"[REST Client] Preprocessing: {t.get('preprocessing_ms')} ms, Inference: {t.get('inference_ms')} ms, Total AI: {t.get('total_ms')} ms")
+                print(
+                    f"[REST Client] Materialization: {t.get('adapter_input_materialization_ms')} ms, "
+                    f"Queue wait: {t.get('queue_wait_ms')} ms, "
+                    f"Preprocessing: {t.get('preprocessing_ms')} ms, "
+                    f"Inference: {t.get('inference_ms')} ms, "
+                    f"Scheduler total: {t.get('total_ms')} ms, "
+                    f"Handler total: {t.get('handler_processing_ms')} ms"
+                )
             print(f"[REST Client] Predictions returned: {len(data.get('predictions', []))}")
             for p in data.get("predictions", [])[:3]:
                 print(f"   [{p['index']}] Class {p['class_id']}: {p['label']}")

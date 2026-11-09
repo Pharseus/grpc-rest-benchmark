@@ -159,6 +159,26 @@ def test_grpc_adapter():
     return resp
 
 
+def _run_coroutine_sync(coro):
+    """
+    Runs an async coroutine to completion without requiring Windows AF_INET
+    loopback socketpair creation when executing inside a network-isolated sandbox.
+    Waits for any concurrent.futures.Future before resuming the coroutine.
+    """
+    try:
+        while True:
+            yielded = coro.send(None)
+            # If the coroutine awaits an asyncio.Future wrapping a concurrent.futures.Future,
+            # wait briefly for the background worker thread to complete.
+            if hasattr(yielded, "done") and not yielded.done():
+                import time
+                deadline = time.perf_counter() + 5.0
+                while not yielded.done() and time.perf_counter() < deadline:
+                    time.sleep(0.001)
+    except StopIteration as stop:
+        return stop.value
+
+
 def test_rest_adapter():
     print("=" * 60)
     print("2. Testing REST Adapter (predict_rest)")
@@ -173,7 +193,12 @@ def test_rest_adapter():
     file2.filename = "test2.jpg"
     file2.read = AsyncMock(return_value=b"bytes_2")
 
-    result = asyncio.run(predict_rest(images=[file1, file2]))
+    # Patch asyncio.wrap_future to await the underlying concurrent.futures.Future synchronously
+    async def _direct_wrap_future(fut):
+        return fut.result(timeout=5.0)
+
+    with patch("asyncio.wrap_future", side_effect=_direct_wrap_future):
+        result = _run_coroutine_sync(predict_rest(images=[file1, file2]))
 
     assert result["images_received"] == 2, f"Expected 2 images, got {result['images_received']}"
     assert len(result["predictions"]) == 2, f"Expected 2 predictions, got {len(result['predictions'])}"
@@ -200,7 +225,7 @@ def test_rest_adapter():
     # Overload error mapping test
     with patch.object(inference_scheduler, "submit", side_effect=QueueFullError("Shared inference queue is full")):
         try:
-            asyncio.run(predict_rest(images=[file1, file2]))
+            _run_coroutine_sync(predict_rest(images=[file1, file2]))
             assert False, "Should have raised MockHTTPException(503)"
         except MockHTTPException as he:
             assert he.status_code == 503, f"Expected status 503, got {he.status_code}"

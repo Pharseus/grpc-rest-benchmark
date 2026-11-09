@@ -21,8 +21,8 @@ Grafana k6 was chosen to replace Apache JMeter for the following reasons:
 | `rest_benchmark.js` | k6 scenario executing `POST http://localhost:8000/predict` using pre-built binary multipart payload. |
 | `grpc_benchmark.js` | k6 scenario invoking `prediction.PredictionService/Predict` via `localhost:50050` with connection reuse. |
 | `formdata.js` | Fallback multipart builder using typed `Uint8Array`. |
-| `run_k6_matrix.py` | Full experimental matrix runner orchestrating 18 conditions, resource monitoring, packet capture, and report generation. |
-| `payloads/` | Pre-built payload artifacts (`*.json`, `*.multipart.bin`). |
+| `run_k6_matrix.py` | Full experimental matrix runner orchestrating 54 executions (18 conditions × 3 repetitions), strict warm-up validation, synchronized resource & network monitoring, and two-tier aggregation. |
+| `payloads/` | Pre-built payload artifacts (`*.json`, `*.multipart.bin`, `payload_verification_report.json`). |
 
 ---
 
@@ -71,13 +71,20 @@ k6 run --quiet --env VUS=1 --env ITERATIONS=1 experiment/k6/rest_benchmark.js
 k6 run --quiet --env VUS=1 --env ITERATIONS=1 experiment/k6/grpc_benchmark.js
 ```
 
-### 4.3 Orchestrated Matrix Execution
+### 4.3 Orchestrated Matrix Execution (54 Runs = 18 Conditions × 3 Repetitions)
 ```bash
-python experiment/k6/run_k6_matrix.py --requests 10 --cooldown 30
+python experiment/k6/run_k6_matrix.py --run-id final_experiment_54runs --requests 10 --cooldown 30 --repetitions 3 --execution-order interleaved --order-seed 42
 ```
-- `--requests 10`: Base iterations per condition (scaled to `max(requests, conc)`).
-- `--cooldown 30`: 30-second stabilization pause between conditions.
-- `--resume`: Skips conditions already completed in summary CSV.
+- `--repetitions 3`: Executes 3 independent repetitions per condition (`{proto}_{payload}_vu{conc}_rep{rep}`).
+- `--execution-order interleaved --order-seed 42`: Reproducibly interleaves REST and gRPC conditions and alternates protocol-first order across repetitions.
+- `--requests 10`: Base iterations per execution (scaled to `max(requests, conc)`: 10 for VU 5 & VU 10, 20 for VU 20).
+- `--cooldown 30`: 30-second stabilization pause between executions, followed by active `/ready` health checks.
+- `--resume`: Skips executions already completed (`COMPLETED`) in an existing run directory.
+
+### 4.4 Single-Condition Debug Run
+```bash
+python experiment/k6/run_k6_matrix.py --run-id debug_rest_small --protocols rest --payloads small --concurrencies 5 --repetitions 1
+```
 
 ---
 

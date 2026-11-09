@@ -18,6 +18,11 @@ const payloadItems = new SharedArray('rest_images_payload', function () {
   return JSON.parse(open(payloadPath));
 });
 
+const expectedBytes = payloadItems.reduce(
+  (acc, item) => acc + Number(item.size_bytes || 0),
+  0
+);
+
 // Load prebuilt binary multipart body in init stage if available (zero JS overhead)
 let prebuiltMultipartBody = null;
 try {
@@ -49,7 +54,7 @@ function getMultipartPayload() {
   return { body: fallbackBody, boundary: fallbackBoundary };
 }
 
-// Custom Diagnostic Metrics
+// Custom Diagnostic Metrics (Component & Aggregate Timings in ms)
 const serverPrepTime = new Trend('server_preprocessing_ms');
 const serverInfTime = new Trend('server_inference_ms');
 const serverMatTime = new Trend('server_adapter_materialization_ms');
@@ -71,6 +76,7 @@ export const options = {
   },
   thresholds: {
     http_req_failed: ['rate<0.05'],
+    checks: ['rate==1.0'],
   },
 };
 
@@ -95,7 +101,10 @@ export default function () {
 
   const isOk = check(res, {
     'status is 200': (r) => r.status === 200,
-    'all images received': () => parsed !== null && parsed.images_received === payloadItems.length,
+    'all images received': () =>
+      parsed !== null &&
+      parsed.images_received === payloadItems.length &&
+      (expectedBytes === 0 || Number(parsed.bytes_received) === expectedBytes),
   });
 
   if (!isOk) {
@@ -108,22 +117,34 @@ export default function () {
   successfulRequests.add(1);
   if (parsed && parsed.timing) {
     const t = parsed.timing;
-    if (t.preprocessing_ms !== undefined) serverPrepTime.add(Number(t.preprocessing_ms));
-    if (t.inference_ms !== undefined) serverInfTime.add(Number(t.inference_ms));
-    
-    const matVal = t.adapter_input_materialization_ms !== undefined ? t.adapter_input_materialization_ms : t.deserialization_ms;
-    if (matVal !== undefined) {
+    if (t.preprocessing_ms !== undefined && t.preprocessing_ms !== null) {
+      serverPrepTime.add(Number(t.preprocessing_ms));
+    }
+    if (t.inference_ms !== undefined && t.inference_ms !== null) {
+      serverInfTime.add(Number(t.inference_ms));
+    }
+
+    const matVal =
+      t.adapter_input_materialization_ms !== undefined
+        ? t.adapter_input_materialization_ms
+        : t.deserialization_ms;
+    if (matVal !== undefined && matVal !== null) {
       serverMatTime.add(Number(matVal));
       serverDeserTime.add(Number(matVal));
     }
-    
-    if (t.queue_wait_ms !== undefined) serverQueueTime.add(Number(t.queue_wait_ms));
-    
-    const handlerVal = t.handler_processing_ms !== undefined ? t.handler_processing_ms : t.server_processing_ms;
-    if (handlerVal !== undefined) {
+
+    if (t.queue_wait_ms !== undefined && t.queue_wait_ms !== null) {
+      serverQueueTime.add(Number(t.queue_wait_ms));
+    }
+
+    const handlerVal =
+      t.handler_processing_ms !== undefined ? t.handler_processing_ms : t.server_processing_ms;
+    if (handlerVal !== undefined && handlerVal !== null) {
       serverHandlerTime.add(Number(handlerVal));
     }
-    serverTotalTime.add(Number(handlerVal !== undefined ? handlerVal : t.total_ms || 0));
+
+    if (t.total_ms !== undefined && t.total_ms !== null) {
+      serverTotalTime.add(Number(t.total_ms));
+    }
   }
 }
-

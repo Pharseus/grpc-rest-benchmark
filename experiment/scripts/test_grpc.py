@@ -69,7 +69,14 @@ def send_grpc_request(addr: str, items: list):
         print(f"[gRPC Client] Bytes received by AI: {resp.bytes_received:,} bytes")
         if resp.HasField("timing"):
             t = resp.timing
-            print(f"[gRPC Client] Preprocessing: {t.preprocessing_ms} ms, Inference: {t.inference_ms} ms, Total AI: {t.total_ms} ms")
+            print(
+                f"[gRPC Client] Materialization: {t.adapter_input_materialization_ms} ms, "
+                f"Queue wait: {t.queue_wait_ms} ms, "
+                f"Preprocessing: {t.preprocessing_ms} ms, "
+                f"Inference: {t.inference_ms} ms, "
+                f"Scheduler total: {t.total_ms} ms, "
+                f"Handler total: {t.handler_processing_ms} ms"
+            )
         print(f"[gRPC Client] Predictions returned: {len(resp.predictions)}")
         for p in resp.predictions[:3]:
             print(f"   [{p.index}] Class {p.class_id}: {p.label}")

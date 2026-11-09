@@ -15,7 +15,12 @@ const payloadItems = new SharedArray('grpc_images_payload', function () {
   return JSON.parse(open(payloadPath));
 });
 
-// Custom Diagnostic Metrics
+const expectedBytes = payloadItems.reduce(
+  (acc, item) => acc + Number(item.size_bytes || 0),
+  0
+);
+
+// Custom Diagnostic Metrics (Component & Aggregate Timings in ms)
 const serverPrepTime = new Trend('server_preprocessing_ms');
 const serverInfTime = new Trend('server_inference_ms');
 const serverMatTime = new Trend('server_adapter_materialization_ms');
@@ -60,37 +65,55 @@ export const options = {
   },
   thresholds: {
     grpc_req_duration: ['p(95)<180000'],
+    checks: ['rate==1.0'],
   },
 };
 
 export default function () {
-  if (!isConnected) {
-    client.connect(targetAddr, {
-      plaintext: true,
-      timeout: '60s',
-      maxReceiveSize: MAX_MSG_BYTES,
-      maxSendSize: MAX_MSG_BYTES,
+  let response = null;
+  let connectOrInvokeErr = null;
+
+  try {
+    if (!isConnected) {
+      client.connect(targetAddr, {
+        plaintext: true,
+        timeout: '60s',
+        maxReceiveSize: MAX_MSG_BYTES,
+        maxSendSize: MAX_MSG_BYTES,
+      });
+      isConnected = true;
+    }
+
+    const reqBody = getGrpcRequest();
+    response = client.invoke('prediction.PredictionService/Predict', reqBody, {
+      timeout: '180s',
     });
-    isConnected = true;
+  } catch (err) {
+    connectOrInvokeErr = err;
+    isConnected = false;
   }
 
-  const reqBody = getGrpcRequest();
-  const response = client.invoke('prediction.PredictionService/Predict', reqBody, {
-    timeout: '180s',
-  });
-
   const isOk = check(response, {
-    'status is OK': (r) => r && r.status === grpc.StatusOK,
-    'all images received': (r) =>
-      r &&
-      r.message &&
-      Number(r.message.imagesReceived || r.message.images_received || 0) === payloadItems.length,
+    'status is OK': (r) => connectOrInvokeErr === null && r !== null && r.status === grpc.StatusOK,
+    'all images received': (r) => {
+      if (connectOrInvokeErr !== null || !r || !r.message) return false;
+      const imgsRecv = Number(r.message.imagesReceived || r.message.images_received || 0);
+      const bytesRecv = Number(r.message.bytesReceived || r.message.bytes_received || 0);
+      return (
+        imgsRecv === payloadItems.length &&
+        (expectedBytes === 0 || bytesRecv === expectedBytes)
+      );
+    },
   });
 
   if (!isOk) {
     console.error(
       `[gRPC Error] Status: ${response ? response.status : 'null'} | Error: ${
-        response && response.error ? JSON.stringify(response.error) : 'unknown'
+        connectOrInvokeErr
+          ? String(connectOrInvokeErr)
+          : response && response.error
+          ? JSON.stringify(response.error)
+          : 'unknown'
       }`
     );
     isConnected = false;
@@ -106,27 +129,33 @@ export default function () {
   if (response.message && response.message.timing) {
     const t = response.message.timing;
     const prepVal = t.preprocessingMs !== undefined ? t.preprocessingMs : t.preprocessing_ms;
-    if (prepVal !== undefined) serverPrepTime.add(Number(prepVal));
+    if (prepVal !== undefined && prepVal !== null) serverPrepTime.add(Number(prepVal));
 
     const infVal = t.inferenceMs !== undefined ? t.inferenceMs : t.inference_ms;
-    if (infVal !== undefined) serverInfTime.add(Number(infVal));
+    if (infVal !== undefined && infVal !== null) serverInfTime.add(Number(infVal));
 
-    const matVal = t.adapterInputMaterializationMs !== undefined ? t.adapterInputMaterializationMs : t.adapter_input_materialization_ms;
-    if (matVal !== undefined) {
+    const matVal =
+      t.adapterInputMaterializationMs !== undefined
+        ? t.adapterInputMaterializationMs
+        : t.adapter_input_materialization_ms;
+    if (matVal !== undefined && matVal !== null) {
       serverMatTime.add(Number(matVal));
       serverDeserTime.add(Number(matVal));
     }
 
     const queueVal = t.queueWaitMs !== undefined ? t.queueWaitMs : t.queue_wait_ms;
-    if (queueVal !== undefined) serverQueueTime.add(Number(queueVal));
+    if (queueVal !== undefined && queueVal !== null) serverQueueTime.add(Number(queueVal));
 
-    const handlerVal = t.handlerProcessingMs !== undefined ? t.handlerProcessingMs : t.handler_processing_ms;
-    if (handlerVal !== undefined) {
+    const handlerVal =
+      t.handlerProcessingMs !== undefined ? t.handlerProcessingMs : t.handler_processing_ms;
+    if (handlerVal !== undefined && handlerVal !== null) {
       serverHandlerTime.add(Number(handlerVal));
     }
 
-    const totalVal = handlerVal !== undefined ? handlerVal : (t.totalMs !== undefined ? t.totalMs : t.total_ms);
-    if (totalVal !== undefined) serverTotalTime.add(Number(totalVal));
+    const totalVal = t.totalMs !== undefined ? t.totalMs : t.total_ms;
+    if (totalVal !== undefined && totalVal !== null) {
+      serverTotalTime.add(Number(totalVal));
+    }
   }
 }
 
