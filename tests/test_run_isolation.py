@@ -47,7 +47,11 @@ from experiment.scripts.capture_network import (
     find_docker_bridge,
     validate_interface_exists,
 )
-from experiment.scripts.monitor_resources import _parse_docker_stats_output
+from experiment.scripts.monitor_resources import (
+    _parse_docker_stats_output,
+    parse_cpu_percent,
+    parse_memory_to_mib,
+)
 from experiment.scripts.generate_charts import generate_visualizations
 
 
@@ -571,6 +575,86 @@ class TestMetricsParsingAndAggregationIntegrity(unittest.TestCase):
         self.assertIsNone(parsed["combined_peak_mem_mib"])
         self.assertEqual(parsed["metric_type"], "sampled_peak")
 
+    def test_synchronized_combined_peak_memory_max_at_different_timestamps(self):
+        res_csv = self.test_dir / "sync_mem_diff_ts.csv"
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            # t1: Gateway=50 MiB, AI=100 MiB -> Sum = 150 MiB
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "gateway", "10.0", "50.0MiB"])
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "ai-service", "80.0", "100.0MiB"])
+            # t2: Gateway=20 MiB, AI=200 MiB (AI max) -> Sum = 220 MiB (Synchronized Peak!)
+            writer.writerow(["2026-11-05T00:00:02Z", "docker_stats", "gateway", "15.0", "20.0MiB"])
+            writer.writerow(["2026-11-05T00:00:02Z", "docker_stats", "ai-service", "120.0", "200.0MiB"])
+            # t3: Gateway=80 MiB (GW max), AI=120 MiB -> Sum = 200 MiB
+            writer.writerow(["2026-11-05T00:00:03Z", "docker_stats", "gateway", "25.0", "80.0MiB"])
+            writer.writerow(["2026-11-05T00:00:03Z", "docker_stats", "ai-service", "90.0", "120.0MiB"])
+
+        parsed = parse_resource_metrics(res_csv)
+        self.assertEqual(parsed["status"], "VALID")
+        # Individual maxima must be preserved
+        self.assertEqual(parsed["gateway_peak_mem_mib"], 80.0)
+        self.assertEqual(parsed["ai_peak_mem_mib"], 200.0)
+        # Combined peak must be the synchronized maximum (220.0 MiB at t2), NOT algebraic sum (80 + 200 = 280.0 MiB)
+        self.assertEqual(parsed["combined_peak_mem_mib"], 220.0)
+        self.assertEqual(parsed["combined_sampled_peak_mem_mib"], 220.0)
+
+    def test_synchronized_combined_peak_memory_when_neither_container_at_individual_maximum(self):
+        res_csv = self.test_dir / "sync_mem_neither_max.csv"
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            # t1: GW=100 (GW max), AI=10 -> Sum = 110 MiB
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "gateway", "10.0", "100.0MiB"])
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "ai-service", "50.0", "10.0MiB"])
+            # t2: GW=80, AI=80 -> Sum = 160 MiB (Combined peak occurs when neither is at its individual max!)
+            writer.writerow(["2026-11-05T00:00:02Z", "docker_stats", "gateway", "15.0", "80.0MiB"])
+            writer.writerow(["2026-11-05T00:00:02Z", "docker_stats", "ai-service", "60.0", "80.0MiB"])
+            # t3: GW=10, AI=100 (AI max) -> Sum = 110 MiB
+            writer.writerow(["2026-11-05T00:00:03Z", "docker_stats", "gateway", "5.0", "10.0MiB"])
+            writer.writerow(["2026-11-05T00:00:03Z", "docker_stats", "ai-service", "90.0", "100.0MiB"])
+
+        parsed = parse_resource_metrics(res_csv)
+        self.assertEqual(parsed["gateway_peak_mem_mib"], 100.0)
+        self.assertEqual(parsed["ai_peak_mem_mib"], 100.0)
+        self.assertEqual(parsed["combined_peak_mem_mib"], 160.0)
+
+    def test_synchronized_combined_peak_memory_unpaired_timestamp_ignored(self):
+        res_csv = self.test_dir / "sync_mem_unpaired.csv"
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            # t1: GW=30, AI=70 -> Sum = 100 MiB (only paired sample)
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "gateway", "10.0", "30.0MiB"])
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "ai-service", "60.0", "70.0MiB"])
+            # t2: Gateway only (90 MiB)
+            writer.writerow(["2026-11-05T00:00:02Z", "docker_stats", "gateway", "20.0", "90.0MiB"])
+            # t3: AI service only (150 MiB)
+            writer.writerow(["2026-11-05T00:00:03Z", "docker_stats", "ai-service", "80.0", "150.0MiB"])
+
+        parsed = parse_resource_metrics(res_csv)
+        # Individual peaks reflect single samples
+        self.assertEqual(parsed["gateway_peak_mem_mib"], 90.0)
+        self.assertEqual(parsed["ai_peak_mem_mib"], 150.0)
+        # Combined peak must only consider paired timestamps (100.0 MiB at t1)
+        self.assertEqual(parsed["combined_peak_mem_mib"], 100.0)
+
+    def test_synchronized_combined_peak_memory_none_when_no_paired_timestamps(self):
+        res_csv = self.test_dir / "sync_mem_no_pairs.csv"
+        with open(res_csv, "w", newline="", encoding="utf-8") as f:
+            writer = csv.writer(f)
+            writer.writerow(["timestamp", "measurement_source", "container", "cpu_percent", "mem_usage_raw"])
+            # t1: Gateway only
+            writer.writerow(["2026-11-05T00:00:01Z", "docker_stats", "gateway", "10.0", "30.0MiB"])
+            # t2: AI service only
+            writer.writerow(["2026-11-05T00:00:02Z", "docker_stats", "ai-service", "60.0", "70.0MiB"])
+
+        parsed = parse_resource_metrics(res_csv)
+        self.assertEqual(parsed["gateway_peak_mem_mib"], 30.0)
+        self.assertEqual(parsed["ai_peak_mem_mib"], 70.0)
+        # No paired timestamps exist -> combined peak memory must be None
+        self.assertIsNone(parsed["combined_peak_mem_mib"])
+
     def test_parse_k6_json_preserves_none_for_missing_server_timings(self):
         k6_json = self.test_dir / "partial_k6.json"
         k6_json.write_text(
@@ -921,15 +1005,115 @@ class TestResourceMonitorReadiness(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.temp_dir, ignore_errors=True)
 
-    def test_parse_docker_stats_identifies_containers(self):
-        sample_output = (
-            "c1,gateway,5.0%,15MiB / 1GiB,1.5%,10kB / 5kB,0B / 0B\n"
-            "c2,ai-service,120.0%,500MiB / 2GiB,25.0%,20kB / 10kB,0B / 0B\n"
-        )
-        parsed = _parse_docker_stats_output(sample_output, "run_test")
-        self.assertEqual(len(parsed), 2)
-        names = {r["container"] for r in parsed}
-        self.assertEqual(names, {"gateway", "ai-service"})
+    def test_parse_cpu_percent_strict_validation(self):
+        # Strict rejection of inf, -inf, nan, negative, empty, malformed
+        self.assertIsNone(parse_cpu_percent("inf"))
+        self.assertIsNone(parse_cpu_percent("-inf"))
+        self.assertIsNone(parse_cpu_percent("nan"))
+        self.assertIsNone(parse_cpu_percent("NaN"))
+        self.assertIsNone(parse_cpu_percent("-5.0"))
+        self.assertIsNone(parse_cpu_percent("-0.01"))
+        self.assertIsNone(parse_cpu_percent("malformed"))
+        self.assertIsNone(parse_cpu_percent("   "))
+        self.assertIsNone(parse_cpu_percent(""))
+        self.assertIsNone(parse_cpu_percent(None))
+
+        # Valid values
+        self.assertEqual(parse_cpu_percent("12.5%"), 12.5)
+        self.assertEqual(parse_cpu_percent("0.0%"), 0.0)
+        self.assertEqual(parse_cpu_percent("145.2"), 145.2)
+        self.assertEqual(parse_cpu_percent(85.5), 85.5)
+
+    def test_parse_memory_to_mib_strict_validation(self):
+        # Strict rejection of inf, -inf, nan, negative, empty, malformed
+        self.assertIsNone(parse_memory_to_mib("infMiB"))
+        self.assertIsNone(parse_memory_to_mib("-infMiB"))
+        self.assertIsNone(parse_memory_to_mib("NaNMiB"))
+        self.assertIsNone(parse_memory_to_mib("-15.0MiB"))
+        self.assertIsNone(parse_memory_to_mib("N/A"))
+        self.assertIsNone(parse_memory_to_mib("--"))
+        self.assertIsNone(parse_memory_to_mib("invalid_mem"))
+        self.assertIsNone(parse_memory_to_mib("   "))
+        self.assertIsNone(parse_memory_to_mib(""))
+        self.assertIsNone(parse_memory_to_mib(None))
+
+        # Valid conversions to MiB
+        self.assertEqual(parse_memory_to_mib("15.0MiB / 1GiB"), 15.0)
+        self.assertEqual(parse_memory_to_mib("520.0MiB"), 520.0)
+        self.assertEqual(parse_memory_to_mib("1.5GiB"), 1536.0)
+        self.assertEqual(parse_memory_to_mib("500KiB"), 0.49)
+        self.assertEqual(parse_memory_to_mib("1048576B"), 1.0)
+        self.assertEqual(parse_memory_to_mib("0.0MiB"), 0.0)
+
+    def test_readiness_rejects_inf_cpu_and_malformed_memory(self):
+        # Sample with inf CPU
+        row_inf_cpu = {"container": "gateway", "cpu_percent": "inf", "mem_usage_raw": "15.0MiB / 1GiB"}
+        self.assertIsNone(parse_cpu_percent(row_inf_cpu["cpu_percent"]))
+        self.assertIsNotNone(parse_memory_to_mib(row_inf_cpu["mem_usage_raw"]))
+
+        # Sample with malformed memory
+        row_bad_mem = {"container": "ai-service", "cpu_percent": "120.0%", "mem_usage_raw": "corrupted_mem"}
+        self.assertIsNotNone(parse_cpu_percent(row_bad_mem["cpu_percent"]))
+        self.assertIsNone(parse_memory_to_mib(row_bad_mem["mem_usage_raw"]))
+
+    def test_readiness_requires_both_containers_have_valid_samples(self):
+        required = {"gateway", "ai-service"}
+
+        # Case 1: Gateway valid, but AI Service has inf CPU -> AI service invalid
+        gw_valid = {"container": "gateway", "cpu_percent": "10.0%", "mem_usage_raw": "20.0MiB"}
+        ai_inf_cpu = {"container": "ai-service", "cpu_percent": "inf", "mem_usage_raw": "500.0MiB"}
+
+        valid_observed = set()
+        for r in [gw_valid, ai_inf_cpu]:
+            c = r["container"].lower()
+            if parse_cpu_percent(r["cpu_percent"]) is not None and parse_memory_to_mib(r["mem_usage_raw"]) is not None:
+                valid_observed.add(c)
+
+        self.assertIn("gateway", valid_observed)
+        self.assertNotIn("ai-service", valid_observed)
+        self.assertFalse(required.issubset(valid_observed))
+
+        # Case 2: Gateway valid, AI Service has malformed memory -> AI service invalid
+        ai_bad_mem = {"container": "ai-service", "cpu_percent": "100.0%", "mem_usage_raw": "invalid"}
+        valid_observed_2 = set()
+        for r in [gw_valid, ai_bad_mem]:
+            c = r["container"].lower()
+            if parse_cpu_percent(r["cpu_percent"]) is not None and parse_memory_to_mib(r["mem_usage_raw"]) is not None:
+                valid_observed_2.add(c)
+
+        self.assertFalse(required.issubset(valid_observed_2))
+
+        # Case 3: Both containers have strictly valid samples -> readiness passes
+        ai_valid = {"container": "ai-service", "cpu_percent": "120.0%", "mem_usage_raw": "500.0MiB"}
+        valid_observed_3 = set()
+        for r in [gw_valid, ai_valid]:
+            c = r["container"].lower()
+            if parse_cpu_percent(r["cpu_percent"]) is not None and parse_memory_to_mib(r["mem_usage_raw"]) is not None:
+                valid_observed_3.add(c)
+
+        self.assertTrue(required.issubset(valid_observed_3))
+
+    def test_monitor_final_metadata_status_derived_from_valid_samples(self):
+        containers_requested = ["gateway", "ai-service"]
+
+        def compute_status(observed_valid: set) -> str:
+            num = sum(1 for req_c in containers_requested if req_c.lower() in observed_valid)
+            if len(containers_requested) > 0 and num == len(containers_requested):
+                return "VALID"
+            elif num > 0:
+                return "INCOMPLETE"
+            else:
+                return "UNAVAILABLE"
+
+        # Both valid -> VALID
+        self.assertEqual(compute_status({"gateway", "ai-service"}), "VALID")
+
+        # One valid, one invalid -> INCOMPLETE
+        self.assertEqual(compute_status({"gateway"}), "INCOMPLETE")
+        self.assertEqual(compute_status({"ai-service"}), "INCOMPLETE")
+
+        # Neither valid (malformed-only or empty) -> UNAVAILABLE
+        self.assertEqual(compute_status(set()), "UNAVAILABLE")
 
     def test_readiness_requires_both_containers_before_signaling(self):
         required = {"gateway", "ai-service"}

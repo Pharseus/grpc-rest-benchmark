@@ -154,11 +154,11 @@ CPU utilization is collected directly for the Gateway and AI Service Docker cont
 Memory consumption is collected synchronously alongside CPU utilization via `docker stats --no-stream` at 1.0-second intervals.
 
 **Methodology, Readiness, and Limitations:**
-- **Sampled Peak Semantics**: Reported peak memory values (`gateway_peak_mem_mib`, `ai_peak_mem_mib`) represent the highest discrete observation recorded during the run.
-- **Combined Peak Memory**: Calculated as the synchronous sum of Gateway peak memory and AI Service peak memory (`gateway_peak_mem_mib + ai_peak_mem_mib`), capturing total multi-container footprint.
+- **Sampled Peak Semantics**: Reported individual peak memory values (`gateway_peak_mem_mib`, `ai_peak_mem_mib`) represent the highest discrete observation recorded for each respective container during the run.
+- **Synchronized Combined Peak Memory**: Calculated as the maximum of per-timestamp paired sums (`gateway_mem + ai_service_mem`) observed at identical polling ticks. It does NOT algebraically sum independent individual maxima, which may occur at different timestamps. If no timestamps contain valid paired samples from both containers, combined peak memory remains `None`.
 - **Completeness Criteria**: Evaluated independently from CPU. If memory data is missing while CPU is present (or vice-versa), the missing metric remains `None` and the artifact is marked `INCOMPLETE`.
 
-### 6.5 Network Traffic and Interface Validation
+### 6.5 Network Traffic, Interface Validation, and Unit Consistency
 
 Network traffic is measured directly on the Docker bridge interface (`ai-network`) using TShark packet capture (`capture_network.py`).
 
@@ -167,9 +167,10 @@ Network traffic is measured directly on the Docker bridge interface (`ai-network
 - **Prohibition of Loopback and Wildcard Fallbacks**: Silent fallback to loopback (`lo`, `loopback`) or wildcard/catch-all (`any`) is strictly prohibited. If the Docker bridge interface cannot be verified, the capture script aborts with an explicit failure without touching `--ready-file`, preventing unmonitored benchmark runs.
 
 **Decoupling of Network Capture and Client Data Transfer:**
-- **`network_mb` (Wire Traffic)**: Total byte volume captured by TShark on the virtual bridge interface including TCP framing, TLS/HTTP/2 headers, and application payload. Reported with repetition-level standard deviation (`sd_network_mb`).
-- **`data_sent_mb` (k6 Application Payload)**: HTTP/1.1 or gRPC request payload volume transmitted from the k6 load generator client.
-- **Independent Analysis and Charting**: `network_mb` and `data_sent_mb` are never conflated or used as fallback substitutes for one another. Charts are generated separately (`network_capture_traffic_comparison.png` vs `k6_client_data_sent_comparison.png`), and error bars (`sd_network_mb`) are never transferred to `data_sent_mb`.
+- **`network_mb` (Wire Traffic, MiB)**: Total byte volume captured by TShark on the virtual bridge interface including TCP framing, TLS/HTTP/2 headers, and application payload. Calculated in binary Mebibytes ($Bytes / 1024^2$, MiB). Reported with repetition-level standard deviation (`sd_network_mb`).
+- **`network_mb_decimal` (Wire Traffic, decimal MB)**: Companion metric calculated in decimal Megabytes ($Bytes / 10^6$, MB).
+- **`data_sent_mb` (k6 Application Payload, MiB)**: HTTP/1.1 or gRPC request payload volume transmitted from the k6 load generator client, calculated in binary Mebibytes ($Bytes / 1024^2$, MiB).
+- **Independent Analysis and Charting**: `network_mb` and `data_sent_mb` are never conflated or used as fallback substitutes for one another. Charts are generated separately (`network_capture_traffic_comparison.png` vs `k6_client_data_sent_comparison.png`), labeled explicitly with `(MiB)` units, and error bars (`sd_network_mb`) are never transferred to `data_sent_mb`.
 
 ### 6.6 Application-Level Processing Timing and Residual Overhead
 
@@ -269,8 +270,8 @@ The following details have been verified against the current implementation:
 - [x] Payload generation and byte-size verification: Deterministic Meet-in-the-Middle subset-sum selection (`SEED = 42`) achieving exact `1,000,000` B (8 images), `2,000,000` B (14 images), and `3,000,000` B (20 images) across all 7 categories (`0.000000%` deviation).
 - [x] Whether containers are restarted between runs: Containers are kept warm across runs to avoid cold-start ResNet-50 initialization overhead; `/ready` health checks are enforced before every run.
 - [x] Cooldown procedure between independent repetitions: 30-second stabilization cooldown (`--cooldown 30`) after background monitors flush and terminate.
-- [x] CPU and memory monitoring method and sampling interval: Direct `docker stats` polling at fixed 1.0s interval recording container IDs, separated Gateway & AI Service CPU/memory, and combined totals without host `psutil` fallback; readiness gate strictly requires initial valid samples from both containers before k6 launch (`--ready-file` synchronized); reported peaks represent discrete "Sampled Peaks"; missing metrics remain `None`/`NaN` and mark execution `INCOMPLETE`.
-- [x] Network capture scope, filters, and byte-counting method: TShark packet capture on validated Docker bridge interface (`ai-network`) with BPF port filter (`tcp port 8000 or tcp port 8001` for REST, `tcp port 50050 or tcp port 50051` for gRPC); explicit rejection of loopback (`lo`) and wildcard (`any`) interfaces; synchronized via `--ready-file`; strictly decoupled from client-side `data_sent_mb` in reporting, charting, and standard deviation error bars.
+- [x] CPU and memory monitoring method and sampling interval: Direct `docker stats` polling at fixed 1.0s interval recording container IDs, separated Gateway & AI Service CPU/memory, and synchronized paired combined totals without host `psutil` fallback; readiness gate strictly requires initial valid CPU and memory samples from both containers before k6 launch (`--ready-file` synchronized); reported peaks represent discrete "Sampled Peaks" with combined peak memory calculated as max of per-timestamp paired sums; missing metrics remain `None`/`NaN` and mark execution `INCOMPLETE`.
+- [x] Network capture scope, filters, and byte-counting method: TShark packet capture on validated Docker bridge interface (`ai-network`) with BPF port filter (`tcp port 8000 or tcp port 8001` for REST, `tcp port 50050 or tcp port 50051` for gRPC); explicit rejection of loopback (`lo`) and wildcard (`any`) interfaces; synchronized via `--ready-file`; calculated in binary Mebibytes (MiB, 1024^2 bytes) alongside companion decimal MB; strictly decoupled from client-side `data_sent_mb` in reporting, charting, and standard deviation error bars.
 - [x] Definition and calculation of every reported metric: Disjoint component metrics (`adapter_input_materialization_ms`, `queue_wait_ms`, `preprocessing_ms`, `inference_ms`), composite envelopes (`total_ms`, `handler_processing_ms`), and estimated outside-handler residual (`mean_estimated_outside_handler_residual_ms`, unclamped).
 - [x] Error handling and criteria for invalid executions: Missing/failed metrics remain `None` / `UNAVAILABLE`; failed runs are excluded from condition means/SDs without zero-imputation; independent per-metric validity filtering in analysis and charts.
 - [x] Consistent readiness checks before each run: Active HTTP `/ready` verification on Gateway (`:8000`) and AI Service (`:8001`) before warm-up and after cooldown.

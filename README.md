@@ -232,8 +232,8 @@ CLIENT (k6): http_req_duration / grpc_req_duration (End-to-End Latency)
   - 20 VUs: 200 requests
 - **Cooldown**: 30-second stabilization pause between executions, followed by active readiness verification (`/ready`)
 - **Warm-Up**: 1 strictly validated request per execution prior to starting resource/network monitors (marks execution `FAILED` and halts measurement if warm-up fails)
-- **Resource Monitoring & Sampled Peak**: Container CPU and memory sampled at 1.0s interval via `docker stats --no-stream` (`monitor_resources.py`). Orchestrator verifies readiness only after both Gateway and AI Service yield valid samples. Metrics represent discrete **Sampled Peak** observations. Missing values remain `None`/`NaN` (never coerced to `0.0`) and mark the execution `INCOMPLETE`.
-- **Network Traffic & Decoupling**: Captured on the validated Docker bridge interface (`ai-network`) via TShark (`capture_network.py`) with strict prohibition of silent fallbacks to loopback (`lo`) or wildcard (`any`). TShark wire volume (`network_mb` with `sd_network_mb`) is strictly decoupled from k6 client data sent (`data_sent_mb`); error bars and chart visualizations are kept independent.
+- **Resource Monitoring & Sampled Peak**: Container CPU and memory sampled at 1.0s interval via `docker stats --no-stream` (`monitor_resources.py`). Orchestrator verifies readiness only after both Gateway and AI Service yield valid CPU and memory samples. Metrics represent discrete **Sampled Peak** observations, with combined peak memory calculated synchronously as the maximum of per-timestamp paired sums. Missing values remain `None`/`NaN` (never coerced to `0.0`) and mark the execution `INCOMPLETE`.
+- **Network Traffic & Decoupling**: Captured on the validated Docker bridge interface (`ai-network`) via TShark (`capture_network.py`) with strict prohibition of silent fallbacks to loopback (`lo`) or wildcard (`any`). TShark wire volume (`network_mb` with `sd_network_mb`) and k6 client data sent (`data_sent_mb` with `sd_data_sent_mb`) are calculated in binary Mebibytes (MiB, 1024^2 bytes) and strictly decoupled in analysis, charting, and error bars.
 
 ---
 

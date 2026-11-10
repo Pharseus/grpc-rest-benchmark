@@ -52,6 +52,54 @@ k6_dir = project_root / "experiment" / "k6"
 scripts_dir = project_root / "experiment" / "scripts"
 default_results_dir = project_root / "results"
 
+try:
+    from experiment.scripts.monitor_resources import parse_cpu_percent, parse_memory_to_mib
+except ImportError:
+    def parse_cpu_percent(raw_cpu: Any) -> Optional[float]:
+        if raw_cpu is None:
+            return None
+        raw_str = str(raw_cpu).replace("%", "").strip()
+        if not raw_str:
+            return None
+        try:
+            val = float(raw_str)
+            if math.isfinite(val) and val >= 0.0:
+                return round(val, 2)
+            return None
+        except (ValueError, TypeError):
+            return None
+
+    def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
+        if raw_mem is None:
+            return None
+        raw_str = str(raw_mem).strip()
+        if not raw_str:
+            return None
+        usage_part = raw_str.split("/")[0].strip()
+        m = re.search(r"^([+-]?[\d\.]+)\s*([a-zA-Z]+)", usage_part)
+        if not m:
+            return None
+        try:
+            val = float(m.group(1))
+            if not (math.isfinite(val) and val >= 0.0):
+                return None
+            unit = m.group(2).lower()
+            if "gib" in unit or unit == "gb":
+                res = val * 1024
+            elif "kib" in unit or unit == "kb":
+                res = val / 1024
+            elif unit == "b":
+                res = val / (1024 * 1024)
+            elif "mib" in unit or unit == "mb":
+                res = val
+            else:
+                return None
+            if math.isfinite(res) and res >= 0.0:
+                return round(res, 2)
+            return None
+        except (ValueError, TypeError):
+            return None
+
 PROTOCOLS = ["rest", "grpc"]
 PAYLOADS = ["small", "medium", "large"]
 CONCURRENCIES = [5, 10, 20]
@@ -498,6 +546,8 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
 
     gw_cpus, ai_cpus = [], []
     gw_mems, ai_mems = [], []
+    mems_by_ts: Dict[str, Dict[str, float]] = defaultdict(dict)
+    cpus_by_ts: Dict[str, Dict[str, float]] = defaultdict(dict)
 
     try:
         with open(res_csv_path, mode="r", encoding="utf-8") as f:
@@ -511,47 +561,33 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
                 if not c_name:
                     continue
 
-                # Parse CPU independently
-                cpu_val = None
-                raw_cpu = row.get("cpu_percent", "")
-                if raw_cpu is not None and str(raw_cpu).strip() != "":
-                    try:
-                        c_float = float(str(raw_cpu).replace("%", "").strip())
-                        if math.isfinite(c_float) and c_float >= 0.0:
-                            cpu_val = c_float
-                    except (ValueError, TypeError):
-                        pass
+                ts = row.get("timestamp", "").strip()
 
-                # Parse Memory independently
-                mem_val = None
-                raw_mem = row.get("mem_usage_raw", "")
-                if raw_mem is not None and str(raw_mem).strip() != "":
-                    m = re.search(r"([\d\.]+)\s*([a-zA-Z]+)", str(raw_mem).strip())
-                    if m:
-                        try:
-                            val = float(m.group(1))
-                            unit = m.group(2).lower()
-                            if "gib" in unit or unit == "gb":
-                                mem_val = val * 1024
-                            elif "kib" in unit or unit == "kb":
-                                mem_val = val / 1024
-                            elif unit == "b":
-                                mem_val = val / (1024 * 1024)
-                            else:
-                                mem_val = val
-                        except (ValueError, TypeError):
-                            pass
+                # Parse CPU independently using centralized validation
+                cpu_val = parse_cpu_percent(row.get("cpu_percent"))
 
+                # Parse Memory independently using centralized validation
+                mem_val = parse_memory_to_mib(row.get("mem_usage_raw"))
+
+                c_key = None
                 if "gateway" in c_name:
+                    c_key = "gateway"
                     if cpu_val is not None:
                         gw_cpus.append(cpu_val)
                     if mem_val is not None:
                         gw_mems.append(mem_val)
                 elif "ai-service" in c_name or c_name == "ai" or "ai_service" in c_name:
+                    c_key = "ai-service"
                     if cpu_val is not None:
                         ai_cpus.append(cpu_val)
                     if mem_val is not None:
                         ai_mems.append(mem_val)
+
+                if ts and c_key:
+                    if mem_val is not None:
+                        mems_by_ts[ts][c_key] = mem_val
+                    if cpu_val is not None:
+                        cpus_by_ts[ts][c_key] = cpu_val
 
         has_any = bool(gw_cpus or ai_cpus or gw_mems or ai_mems)
         if not has_any:
@@ -567,21 +603,24 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
         ai_avg_mem = round(statistics.mean(ai_mems), 2) if ai_mems else None
         ai_peak_mem = round(max(ai_mems), 2) if ai_mems else None
 
-        # Combined metrics explicitly sum Gateway + AI Service utilization
+        # Synchronous paired peak memory: calculate sum at each timestamp where BOTH containers have valid samples
+        paired_combined_mems = [
+            round(container_mems["gateway"] + container_mems["ai-service"], 2)
+            for ts, container_mems in mems_by_ts.items()
+            if "gateway" in container_mems and "ai-service" in container_mems
+        ]
+        combined_peak_mem = max(paired_combined_mems) if paired_combined_mems else None
+
+        # Combined average CPU across containers
         combined_avg_cpu = (
             round(gw_avg_cpu + ai_avg_cpu, 2)
             if (gw_avg_cpu is not None and ai_avg_cpu is not None)
             else None
         )
-        combined_peak_mem = (
-            round(gw_peak_mem + ai_peak_mem, 2)
-            if (gw_peak_mem is not None and ai_peak_mem is not None)
-            else None
-        )
 
         all_cpus = gw_cpus + ai_cpus
         all_mems = gw_mems + ai_mems
-        sample_ticks = max(len(gw_cpus), len(ai_cpus), len(gw_mems), len(ai_mems))
+        sample_ticks = max(len(gw_cpus), len(ai_cpus), len(gw_mems), len(ai_mems), len(mems_by_ts))
 
         # Status is VALID strictly when BOTH containers have BOTH valid CPU and Memory measurements
         is_fully_valid = bool(gw_cpus and gw_mems and ai_cpus and ai_mems)
@@ -603,6 +642,7 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
             "combined_avg_cpu_percent": combined_avg_cpu,
             "combined_peak_mem_mib": combined_peak_mem,
             "combined_sampled_peak_mem_mib": combined_peak_mem,
+            "combined_peak_mem_method": "synchronous_paired_timestamp_max",
             "peak_cpu_percent": round(max(all_cpus), 2) if all_cpus else None,
             "avg_cpu_percent": combined_avg_cpu if combined_avg_cpu is not None else (round(statistics.mean(all_cpus), 2) if all_cpus else None),
             "peak_mem_mib": combined_peak_mem if combined_peak_mem is not None else (round(max(all_mems), 2) if all_mems else None),
@@ -665,7 +705,9 @@ def parse_network_metrics(net_summary_path: Path) -> dict:
 
         return {
             "network_mb": round(mb, 2),
+            "network_mb_unit": "MiB",
             "network_mb_decimal": round(mb_dec, 2),
+            "network_mb_decimal_unit": "MB",
             "network_bytes": total_bytes,
             "network_frames": frames,
             "duration_seconds": round(dur, 2),
@@ -1597,13 +1639,13 @@ def generate_k6_charts_and_report(
                     width=0.7,
                 )
                 ax.set_title(
-                    f"Network Packet Capture Volume (TShark): REST vs gRPC{_chart_title_suffix(net_df)}",
+                    f"Network Packet Capture Volume (TShark): REST vs gRPC (MiB){_chart_title_suffix(net_df)}",
                     fontsize=13,
                     pad=15,
                     fontweight="bold",
                 )
                 ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-                ax.set_ylabel("Captured Network Traffic (MB)", fontsize=11, fontweight="bold")
+                ax.set_ylabel("Captured Network Traffic (MiB)", fontsize=11, fontweight="bold")
                 plt.xticks(rotation=45, ha="right")
                 plt.tight_layout()
                 plt.savefig(charts_dir / "k6_network_capture_traffic_comparison.png", dpi=300)
@@ -1642,13 +1684,13 @@ def generate_k6_charts_and_report(
                     width=0.7,
                 )
                 ax.set_title(
-                    f"Client Data Sent Volume (k6 HTTP/gRPC): REST vs gRPC{_chart_title_suffix(sent_df)}",
+                    f"Client Data Sent Volume (k6 HTTP/gRPC): REST vs gRPC (MiB){_chart_title_suffix(sent_df)}",
                     fontsize=13,
                     pad=15,
                     fontweight="bold",
                 )
                 ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-                ax.set_ylabel("Client Data Sent (MB)", fontsize=11, fontweight="bold")
+                ax.set_ylabel("Client Data Sent (MiB)", fontsize=11, fontweight="bold")
                 plt.xticks(rotation=45, ha="right")
                 plt.tight_layout()
                 plt.savefig(charts_dir / "k6_client_data_sent_comparison.png", dpi=300)
@@ -1898,8 +1940,9 @@ def generate_k6_charts_and_report(
             "- **Residual Definition**: `mean_estimated_outside_handler_residual_ms = mean_latency_ms - mean_handler_processing_ms` "
             "is an estimated outside-handler residual (encompassing framework wire serialization/deserialization, "
             "socket I/O, Gateway forwarding, and network transit), not pure network latency.\n"
-            "- **Resource Sampling**: Container CPU and memory utilization are sampled periodically at 1.0s intervals via Docker stats. "
-            "Reported peaks represent Sampled Peaks across discrete observations rather than continuous absolute maximums.\n\n"
+            "- **Resource Sampling & Synchronized Memory Peak**: Container CPU and memory utilization are sampled periodically at 1.0s intervals via Docker stats. "
+            "Reported peaks represent discrete Sampled Peaks across observations. Combined peak memory is calculated as the maximum of synchronous per-timestamp paired sums (gateway + ai-service) across observations, not the algebraic sum of independent peaks.\n"
+            "- **Network Volume Units**: Network traffic metrics (`network_mb` from TShark wire capture and `data_sent_mb` from k6 client transmission) are calculated in binary Mebibytes (MiB, 1024^2 bytes).\n\n"
         )
         f.write("## 2. Condition-Level Aggregated Summary Table\n\n")
         headers = list(df.columns)
@@ -1922,8 +1965,8 @@ def generate_k6_charts_and_report(
         f.write("- **Time Breakdown**: `charts/k6_time_breakdown_comparison.png`\n")
         f.write("- **Separated CPU (Sampled Peak)**: `charts/k6_separated_cpu_comparison.png`\n")
         f.write("- **Separated Memory (Sampled Peak)**: `charts/k6_separated_memory_comparison.png`\n")
-        f.write("- **Network Packet Capture (TShark)**: `charts/k6_network_capture_traffic_comparison.png`\n")
-        f.write("- **Client Data Sent (k6)**: `charts/k6_client_data_sent_comparison.png`\n")
+        f.write("- **Network Packet Capture (TShark, MiB)**: `charts/k6_network_capture_traffic_comparison.png`\n")
+        f.write("- **Client Data Sent (k6, MiB)**: `charts/k6_client_data_sent_comparison.png`\n")
 
 
 def _archive_previous_logs(cond_log_dir: Path):

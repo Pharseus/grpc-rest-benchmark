@@ -203,9 +203,9 @@ def generate_visualizations(
                     width=0.7,
                 )
                 suffix = _chart_title_suffix(net_df) if pivot_net_sd is not None else ""
-                ax.set_title(f"Network Packet Capture Volume (TShark): REST vs gRPC{suffix}", fontsize=14, pad=15, fontweight="bold")
+                ax.set_title(f"Network Packet Capture Volume (TShark): REST vs gRPC (MiB){suffix}", fontsize=14, pad=15, fontweight="bold")
                 ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-                ax.set_ylabel("Captured Network Traffic (MB)", fontsize=11, fontweight="bold")
+                ax.set_ylabel("Captured Network Traffic (MiB)", fontsize=11, fontweight="bold")
                 plt.xticks(rotation=45, ha="right")
                 plt.tight_layout()
                 net_capture_chart = charts_dir / "network_capture_traffic_comparison.png"
@@ -243,9 +243,9 @@ def generate_visualizations(
                     width=0.7,
                 )
                 suffix = _chart_title_suffix(sent_df) if pivot_sent_sd is not None else ""
-                ax.set_title(f"Client Data Sent Volume (k6 HTTP/gRPC): REST vs gRPC{suffix}", fontsize=14, pad=15, fontweight="bold")
+                ax.set_title(f"Client Data Sent Volume (k6 HTTP/gRPC): REST vs gRPC (MiB){suffix}", fontsize=14, pad=15, fontweight="bold")
                 ax.set_xlabel("(Payload, Concurrency)", fontsize=11, fontweight="bold")
-                ax.set_ylabel("Client Data Sent (MB)", fontsize=11, fontweight="bold")
+                ax.set_ylabel("Client Data Sent (MiB)", fontsize=11, fontweight="bold")
                 plt.xticks(rotation=45, ha="right")
                 plt.tight_layout()
                 sent_chart = charts_dir / "k6_client_data_sent_comparison.png"
@@ -463,8 +463,8 @@ def generate_visualizations(
         f.write("- **Time Breakdown**: `time_breakdown_comparison.png`\n")
         f.write("- **Sampled Peak CPU**: `separated_cpu_comparison.png`\n")
         f.write("- **Sampled Peak Memory**: `separated_memory_comparison.png`\n")
-        f.write("- **Network Packet Capture**: `network_capture_traffic_comparison.png`\n")
-        f.write("- **Client Data Sent**: `k6_client_data_sent_comparison.png`\n")
+        f.write("- **Network Packet Capture (TShark, MiB)**: `network_capture_traffic_comparison.png`\n")
+        f.write("- **Client Data Sent (k6, MiB)**: `k6_client_data_sent_comparison.png`\n")
 
     print(f"Generated report: {report_file}")
 

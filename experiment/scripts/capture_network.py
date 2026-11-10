@@ -151,6 +151,9 @@ def _write_failure_artifacts(
         "total_frames": 0,
         "total_bytes": 0,
         "total_mb": 0.0,
+        "total_mb_unit": "MiB (1024^2 bytes)",
+        "total_mb_decimal": 0.0,
+        "total_mb_decimal_unit": "MB (10^6 bytes)",
         "duration_seconds": 0.0,
     }
     with open(meta_json_path, mode="w", encoding="utf-8") as jf:
@@ -249,7 +252,9 @@ def analyze_pcap(
         "total_frames": 0,
         "total_bytes": 0,
         "total_mb": 0.0,
+        "total_mb_unit": "MiB (1024^2 bytes)",
         "total_mb_decimal": 0.0,
+        "total_mb_decimal_unit": "MB (10^6 bytes)",
         "throughput_bytes_per_sec": 0.0,
         "frames_per_sec": 0.0,
         "tshark_parse_returncode": None,

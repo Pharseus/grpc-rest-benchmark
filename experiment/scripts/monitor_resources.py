@@ -17,7 +17,9 @@ Reliability & Measurement Integrity Guarantees:
 import argparse
 import csv
 import json
+import math
 import os
+import re
 import signal
 import subprocess
 import sys
@@ -25,7 +27,7 @@ import time
 from collections import Counter
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 stop_requested = False
 
@@ -37,6 +39,64 @@ def handle_sig(sig, frame):
 
 signal.signal(signal.SIGINT, handle_sig)
 signal.signal(signal.SIGTERM, handle_sig)
+
+
+def parse_cpu_percent(raw_cpu: Any) -> Optional[float]:
+    """
+    Parses CPU percentage string or number.
+    Returns a finite, non-negative float rounded to 2 decimal places, or None if invalid.
+    Strictly rejects inf, -inf, NaN, negative numbers, empty strings, and malformed inputs.
+    """
+    if raw_cpu is None:
+        return None
+    raw_str = str(raw_cpu).replace("%", "").strip()
+    if not raw_str:
+        return None
+    try:
+        val = float(raw_str)
+        if math.isfinite(val) and val >= 0.0:
+            return round(val, 2)
+        return None
+    except (ValueError, TypeError):
+        return None
+
+
+def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
+    """
+    Parses raw memory string (e.g. '15.0MiB / 1GiB', '520MiB', '1.5GiB', '500KiB', '1048576B').
+    Returns a finite, non-negative float in MiB rounded to 2 decimal places, or None if invalid.
+    Strictly rejects inf, -inf, NaN, negative numbers, empty strings, and malformed inputs.
+    """
+    if raw_mem is None:
+        return None
+    raw_str = str(raw_mem).strip()
+    if not raw_str:
+        return None
+    # Handle Docker stats format: "USAGE / LIMIT"
+    usage_part = raw_str.split("/")[0].strip()
+    m = re.search(r"^([+-]?[\d\.]+)\s*([a-zA-Z]+)", usage_part)
+    if not m:
+        return None
+    try:
+        val = float(m.group(1))
+        if not (math.isfinite(val) and val >= 0.0):
+            return None
+        unit = m.group(2).lower()
+        if "gib" in unit or unit == "gb":
+            res = val * 1024
+        elif "kib" in unit or unit == "kb":
+            res = val / 1024
+        elif unit == "b":
+            res = val / (1024 * 1024)
+        elif "mib" in unit or unit == "mb":
+            res = val
+        else:
+            return None
+        if math.isfinite(res) and res >= 0.0:
+            return round(res, 2)
+        return None
+    except (ValueError, TypeError):
+        return None
 
 
 def _parse_docker_stats_output(stdout_text: str, run_id: str) -> List[Dict[str, str]]:
@@ -137,6 +197,7 @@ def main():
     total_rows = 0
     sampling_ticks = 0
     container_counts: Counter = Counter()
+    valid_samples_per_container: Counter = Counter()
     observed_valid_containers: set = set()
     ready_signaled = False
 
@@ -152,26 +213,21 @@ def main():
                     writer.writerow(row)
                     c_name = row.get("container", "").lower()
                     container_counts[row["container"]] += 1
-                    # Independent validation: verify row has numeric CPU and non-empty memory
-                    raw_cpu = row.get("cpu_percent", "")
-                    raw_mem = row.get("mem_usage_raw", "")
-                    has_cpu = False
-                    try:
-                        if raw_cpu and float(raw_cpu) >= 0.0:
-                            has_cpu = True
-                    except (ValueError, TypeError):
-                        pass
-                    has_mem = bool(raw_mem and raw_mem.strip())
 
-                    if has_cpu and has_mem:
+                    # Independent strict validation: CPU must be finite & non-negative; Memory must parse to finite MiB
+                    cpu_val = parse_cpu_percent(row.get("cpu_percent"))
+                    mem_val = parse_memory_to_mib(row.get("mem_usage_raw"))
+
+                    if cpu_val is not None and mem_val is not None:
                         for req_c in args.containers:
                             if req_c.lower() in c_name:
                                 observed_valid_containers.add(req_c.lower())
+                                valid_samples_per_container[req_c.lower()] += 1
 
                 f.flush()
                 total_rows += len(stats)
 
-            # Enforce strict readiness: ALL required containers must have produced at least one valid sample
+            # Enforce strict readiness: ALL required containers must have produced at least one valid sample (both CPU and memory valid)
             if not ready_signaled:
                 all_required_observed = all(req_c.lower() in observed_valid_containers for req_c in args.containers)
                 if all_required_observed:
@@ -186,7 +242,7 @@ def main():
                             "sampling_ticks_before_ready": sampling_ticks,
                         }
                         ready_file_path.write_text(json.dumps(ready_info, indent=2), encoding="utf-8")
-                    print(f"[Resource Monitor] Full readiness verified: valid samples collected for all required containers: {sorted(list(observed_valid_containers))}")
+                    print(f"[Resource Monitor] Full readiness verified: valid CPU & memory samples collected for all required containers: {sorted(list(observed_valid_containers))}")
                 else:
                     missing = [req_c for req_c in args.containers if req_c.lower() not in observed_valid_containers]
                     print(f"[Resource Monitor] Waiting for valid samples for required containers: missing {missing} (ticks={sampling_ticks})")
@@ -221,11 +277,14 @@ def main():
         end_time_iso = datetime.now(timezone.utc).astimezone().isoformat()
         duration_sec = round(time.monotonic() - start_monotonic, 3)
 
-        has_all_requested = all(
-            any(req_c.lower() in obs_c.lower() for obs_c in container_counts)
-            for req_c in args.containers
-        )
-        status = "VALID" if (total_rows > 0 and has_all_requested) else "UNAVAILABLE"
+        # Final status derives strictly from presence of valid CPU and memory samples across required containers
+        num_valid_containers = sum(1 for req_c in args.containers if req_c.lower() in observed_valid_containers)
+        if len(args.containers) > 0 and num_valid_containers == len(args.containers):
+            status = "VALID"
+        elif num_valid_containers > 0:
+            status = "INCOMPLETE"
+        else:
+            status = "UNAVAILABLE"
 
         meta_payload: Dict[str, Any] = {
             "run_id": run_id,
@@ -234,8 +293,11 @@ def main():
             "metric_type": "sampled_peak",
             "sampling_semantics": "Sampled Peak utilization across discrete polling intervals, not continuous absolute peak.",
             "status": status,
+            "readiness_achieved": ready_signaled,
             "containers_requested": args.containers,
+            "valid_containers": sorted(list(observed_valid_containers)),
             "samples_per_container": dict(container_counts),
+            "valid_samples_per_container": dict(valid_samples_per_container),
             "sampling_ticks": sampling_ticks,
             "total_rows": total_rows,
             "sampling_interval_sec": args.interval,
@@ -253,7 +315,7 @@ def main():
 
         print(
             f"[Resource Monitor] Stopped ({status}). Total rows: {total_rows} across {sampling_ticks} ticks "
-            f"({dict(container_counts)})"
+            f"(valid: {dict(valid_samples_per_container)}, total: {dict(container_counts)})"
         )
 
 
