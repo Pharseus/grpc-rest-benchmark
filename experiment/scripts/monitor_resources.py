@@ -61,6 +61,28 @@ def parse_cpu_percent(raw_cpu: Any) -> Optional[float]:
         return None
 
 
+SUPPORTED_MEMORY_UNITS = {
+    # Binary units (1 MiB = 1,048,576 bytes)
+    "B": lambda v: v / 1_048_576.0,
+    "b": lambda v: v / 1_048_576.0,
+    "KiB": lambda v: v / 1024.0,
+    "kib": lambda v: v / 1024.0,
+    "KIB": lambda v: v / 1024.0,
+    "MiB": lambda v: v,
+    "mib": lambda v: v,
+    "MIB": lambda v: v,
+    "GiB": lambda v: v * 1024.0,
+    "gib": lambda v: v * 1024.0,
+    "GIB": lambda v: v * 1024.0,
+    # Decimal units with strict capitalization (B = Byte: kB/KB=10^3, MB=10^6, GB=10^9 bytes)
+    # Ambiguous or bit-based units (Mb, Gb, kb, mb, gb, etc.) are strictly rejected.
+    "kB": lambda v: v * 1_000.0 / 1_048_576.0,
+    "KB": lambda v: v * 1_000.0 / 1_048_576.0,
+    "MB": lambda v: v * 1_000_000.0 / 1_048_576.0,
+    "GB": lambda v: v * 1_000_000_000.0 / 1_048_576.0,
+}
+
+
 def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
     """
     Parses raw memory string (e.g. '15.0MiB / 1GiB', '520MiB', '1.5GiB', '500KiB', '1048576B', '100MB', '1GB', '500kB').
@@ -68,13 +90,16 @@ def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
     Strictly rejects inf, -inf, NaN, negative numbers, empty strings, unknown units, and malformed suffixes.
 
     Conversions to MiB (1 MiB = 1,048,576 bytes):
-      - B   = bytes / 1,048,576
-      - KiB = value / 1,024
-      - MiB = value
-      - GiB = value * 1,024
-      - kB  = value * 1,000 / 1,048,576
-      - MB  = value * 1,000,000 / 1,048,576
-      - GB  = value * 1,000,000,000 / 1,048,576
+      - B, b       = bytes / 1,048,576
+      - KiB        = value / 1,024
+      - MiB        = value
+      - GiB        = value * 1,024
+      - kB, KB     = value * 1,000 / 1,048,576
+      - MB         = value * 1,000,000 / 1,048,576
+      - GB         = value * 1,000,000,000 / 1,048,576
+
+    Ambiguous or bit-based units (e.g. Mb, Gb, mb, gb, kb, Mib, Gib, Kib) are strictly rejected
+    to prevent treating bits as bytes or conflating decimal prefixes.
     """
     if raw_mem is None:
         return None
@@ -95,7 +120,7 @@ def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
             lim_val = float(m_limit.group(1))
             if not (math.isfinite(lim_val) and lim_val >= 0.0):
                 return None
-            if m_limit.group(2).lower() not in {"b", "kib", "mib", "gib", "kb", "mb", "gb"}:
+            if m_limit.group(2) not in SUPPORTED_MEMORY_UNITS:
                 return None
         except (ValueError, TypeError):
             return None
@@ -112,24 +137,11 @@ def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
         if not (math.isfinite(val) and val >= 0.0):
             return None
 
-        unit = m.group(2).lower()
-        if unit == "b":
-            res = val / 1_048_576.0
-        elif unit == "kib":
-            res = val / 1024.0
-        elif unit == "mib":
-            res = val
-        elif unit == "gib":
-            res = val * 1024.0
-        elif unit == "kb":
-            res = val * 1_000.0 / 1_048_576.0
-        elif unit == "mb":
-            res = val * 1_000_000.0 / 1_048_576.0
-        elif unit == "gb":
-            res = val * 1_000_000_000.0 / 1_048_576.0
-        else:
+        unit = m.group(2)
+        if unit not in SUPPORTED_MEMORY_UNITS:
             return None
 
+        res = SUPPORTED_MEMORY_UNITS[unit](val)
         if math.isfinite(res) and res >= 0.0:
             return round(res, 2)
         return None
