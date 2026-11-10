@@ -1053,7 +1053,9 @@ class TestResourceMonitorReadiness(unittest.TestCase):
         self.assertIsNone(parse_memory_to_mib("15.0PB"))
         self.assertIsNone(parse_memory_to_mib("15.0"))
 
-        # Strict rejection of ambiguous or bit-based units (Mb, Gb, kb, Mib, etc.)
+        # Strict rejection of ambiguous or bit-based units (b, Mb, Gb, kb, Mib, etc.)
+        self.assertIsNone(parse_memory_to_mib("1048576b"))
+        self.assertIsNone(parse_memory_to_mib("0b"))
         self.assertIsNone(parse_memory_to_mib("100Mb"))
         self.assertIsNone(parse_memory_to_mib("100 Mb"))
         self.assertIsNone(parse_memory_to_mib("100mb"))
@@ -1070,7 +1072,6 @@ class TestResourceMonitorReadiness(unittest.TestCase):
 
         # Valid binary units (B, KiB, MiB, GiB)
         self.assertEqual(parse_memory_to_mib("1048576B"), 1.0)
-        self.assertEqual(parse_memory_to_mib("1048576b"), 1.0)
         self.assertEqual(parse_memory_to_mib("0B"), 0.0)
         self.assertEqual(parse_memory_to_mib("1024KiB"), 1.0)
         self.assertEqual(parse_memory_to_mib("1024kib"), 1.0)

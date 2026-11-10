@@ -62,9 +62,8 @@ def parse_cpu_percent(raw_cpu: Any) -> Optional[float]:
 
 
 SUPPORTED_MEMORY_UNITS = {
-    # Binary units (1 MiB = 1,048,576 bytes)
+    # Binary units (1 MiB = 1,048,576 bytes; B = Byte)
     "B": lambda v: v / 1_048_576.0,
-    "b": lambda v: v / 1_048_576.0,
     "KiB": lambda v: v / 1024.0,
     "kib": lambda v: v / 1024.0,
     "KIB": lambda v: v / 1024.0,
@@ -75,7 +74,7 @@ SUPPORTED_MEMORY_UNITS = {
     "gib": lambda v: v * 1024.0,
     "GIB": lambda v: v * 1024.0,
     # Decimal units with strict capitalization (B = Byte: kB/KB=10^3, MB=10^6, GB=10^9 bytes)
-    # Ambiguous or bit-based units (Mb, Gb, kb, mb, gb, etc.) are strictly rejected.
+    # Ambiguous or bit-based units (b, Mb, Gb, kb, mb, gb, etc.) are strictly rejected.
     "kB": lambda v: v * 1_000.0 / 1_048_576.0,
     "KB": lambda v: v * 1_000.0 / 1_048_576.0,
     "MB": lambda v: v * 1_000_000.0 / 1_048_576.0,
@@ -90,7 +89,7 @@ def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
     Strictly rejects inf, -inf, NaN, negative numbers, empty strings, unknown units, and malformed suffixes.
 
     Conversions to MiB (1 MiB = 1,048,576 bytes):
-      - B, b       = bytes / 1,048,576
+      - B          = bytes / 1,048,576
       - KiB        = value / 1,024
       - MiB        = value
       - GiB        = value * 1,024
@@ -98,7 +97,7 @@ def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
       - MB         = value * 1,000,000 / 1,048,576
       - GB         = value * 1,000,000,000 / 1,048,576
 
-    Ambiguous or bit-based units (e.g. Mb, Gb, mb, gb, kb, Mib, Gib, Kib) are strictly rejected
+    Ambiguous or bit-based units (e.g. b, Mb, Gb, mb, gb, kb, Mib, Gib, Kib) are strictly rejected
     to prevent treating bits as bytes or conflating decimal prefixes.
     """
     if raw_mem is None:
