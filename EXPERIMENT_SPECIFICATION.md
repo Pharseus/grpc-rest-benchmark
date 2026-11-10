@@ -156,6 +156,15 @@ Memory consumption is collected synchronously alongside CPU utilization via `doc
 **Methodology, Readiness, and Limitations:**
 - **Sampled Peak Semantics**: Reported individual peak memory values (`gateway_peak_mem_mib`, `ai_peak_mem_mib`) represent the highest discrete observation recorded for each respective container during the run.
 - **Synchronized Combined Peak Memory**: Calculated as the maximum of per-timestamp paired sums (`gateway_mem + ai_service_mem`) observed at identical polling ticks. It does NOT algebraically sum independent individual maxima, which may occur at different timestamps. If no timestamps contain valid paired samples from both containers, combined peak memory remains `None`.
+- **Memory Unit Conversions to Binary MiB**: Container memory utilization is parsed and standardized to binary Mebibytes (MiB, 1,048,576 bytes) with strict case-insensitive unit matching:
+  - B = bytes / 1,048,576
+  - KiB = value / 1,024
+  - MiB = value
+  - GiB = value × 1,024
+  - kB = value × 1,000 / 1,048,576
+  - MB = value × 1,000,000 / 1,048,576
+  - GB = value × 1,000,000,000 / 1,048,576
+  Malformed suffixes, unknown units, negative values, and non-finite numbers (`inf`, `NaN`) are strictly rejected and return `None`.
 - **Completeness Criteria**: Evaluated independently from CPU. If memory data is missing while CPU is present (or vice-versa), the missing metric remains `None` and the artifact is marked `INCOMPLETE`.
 
 ### 6.5 Network Traffic, Interface Validation, and Unit Consistency

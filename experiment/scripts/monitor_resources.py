@@ -63,35 +63,73 @@ def parse_cpu_percent(raw_cpu: Any) -> Optional[float]:
 
 def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
     """
-    Parses raw memory string (e.g. '15.0MiB / 1GiB', '520MiB', '1.5GiB', '500KiB', '1048576B').
+    Parses raw memory string (e.g. '15.0MiB / 1GiB', '520MiB', '1.5GiB', '500KiB', '1048576B', '100MB', '1GB', '500kB').
     Returns a finite, non-negative float in MiB rounded to 2 decimal places, or None if invalid.
-    Strictly rejects inf, -inf, NaN, negative numbers, empty strings, and malformed inputs.
+    Strictly rejects inf, -inf, NaN, negative numbers, empty strings, unknown units, and malformed suffixes.
+
+    Conversions to MiB (1 MiB = 1,048,576 bytes):
+      - B   = bytes / 1,048,576
+      - KiB = value / 1,024
+      - MiB = value
+      - GiB = value * 1,024
+      - kB  = value * 1,000 / 1,048,576
+      - MB  = value * 1,000,000 / 1,048,576
+      - GB  = value * 1,000,000,000 / 1,048,576
     """
     if raw_mem is None:
         return None
     raw_str = str(raw_mem).strip()
     if not raw_str:
         return None
+
     # Handle Docker stats format: "USAGE / LIMIT"
-    usage_part = raw_str.split("/")[0].strip()
-    m = re.search(r"^([+-]?[\d\.]+)\s*([a-zA-Z]+)", usage_part)
+    if "/" in raw_str:
+        parts = [p.strip() for p in raw_str.split("/")]
+        if len(parts) != 2 or not parts[0] or not parts[1]:
+            return None
+        # Verify limit part is a valid memory quantity with a recognized unit
+        m_limit = re.match(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z]+)$", parts[1])
+        if not m_limit:
+            return None
+        try:
+            lim_val = float(m_limit.group(1))
+            if not (math.isfinite(lim_val) and lim_val >= 0.0):
+                return None
+            if m_limit.group(2).lower() not in {"b", "kib", "mib", "gib", "kb", "mb", "gb"}:
+                return None
+        except (ValueError, TypeError):
+            return None
+        usage_part = parts[0]
+    else:
+        usage_part = raw_str
+
+    m = re.match(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)\s*([a-zA-Z]+)$", usage_part)
     if not m:
         return None
+
     try:
         val = float(m.group(1))
         if not (math.isfinite(val) and val >= 0.0):
             return None
+
         unit = m.group(2).lower()
-        if "gib" in unit or unit == "gb":
-            res = val * 1024
-        elif "kib" in unit or unit == "kb":
-            res = val / 1024
-        elif unit == "b":
-            res = val / (1024 * 1024)
-        elif "mib" in unit or unit == "mb":
+        if unit == "b":
+            res = val / 1_048_576.0
+        elif unit == "kib":
+            res = val / 1024.0
+        elif unit == "mib":
             res = val
+        elif unit == "gib":
+            res = val * 1024.0
+        elif unit == "kb":
+            res = val * 1_000.0 / 1_048_576.0
+        elif unit == "mb":
+            res = val * 1_000_000.0 / 1_048_576.0
+        elif unit == "gb":
+            res = val * 1_000_000_000.0 / 1_048_576.0
         else:
             return None
+
         if math.isfinite(res) and res >= 0.0:
             return round(res, 2)
         return None
@@ -148,7 +186,10 @@ def get_docker_container_stats(containers: List[str], run_id: str = "") -> List[
     return []
 
 
-def main():
+def main(argv: Optional[List[str]] = None):
+    global stop_requested
+    stop_requested = False
+
     parser = argparse.ArgumentParser(description="Monitor Docker container resource utilization.")
     parser.add_argument("--output", default="pilot_resources.csv", help="Output filename inside results/resources/")
     parser.add_argument("--output-dir", default="", help="Custom output directory for resource CSV")
@@ -158,7 +199,7 @@ def main():
     parser.add_argument("--ready-file", default="", help="Path to a ready flag file touched after initial sample")
     parser.add_argument("--run-id", default="", help="Unique benchmark execution/run identifier")
     parser.add_argument("--containers", nargs="+", default=["gateway", "ai-service"], help="Docker containers to monitor")
-    args = parser.parse_args()
+    args = parser.parse_args(argv)
 
     project_root = Path(__file__).resolve().parent.parent.parent
     output_dir = Path(args.output_dir) if args.output_dir else (project_root / "results" / "resources")

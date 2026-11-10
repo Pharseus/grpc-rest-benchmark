@@ -52,53 +52,15 @@ k6_dir = project_root / "experiment" / "k6"
 scripts_dir = project_root / "experiment" / "scripts"
 default_results_dir = project_root / "results"
 
+if str(project_root) not in sys.path:
+    sys.path.insert(0, str(project_root))
+if str(scripts_dir) not in sys.path:
+    sys.path.insert(0, str(scripts_dir))
+
 try:
     from experiment.scripts.monitor_resources import parse_cpu_percent, parse_memory_to_mib
 except ImportError:
-    def parse_cpu_percent(raw_cpu: Any) -> Optional[float]:
-        if raw_cpu is None:
-            return None
-        raw_str = str(raw_cpu).replace("%", "").strip()
-        if not raw_str:
-            return None
-        try:
-            val = float(raw_str)
-            if math.isfinite(val) and val >= 0.0:
-                return round(val, 2)
-            return None
-        except (ValueError, TypeError):
-            return None
-
-    def parse_memory_to_mib(raw_mem: Any) -> Optional[float]:
-        if raw_mem is None:
-            return None
-        raw_str = str(raw_mem).strip()
-        if not raw_str:
-            return None
-        usage_part = raw_str.split("/")[0].strip()
-        m = re.search(r"^([+-]?[\d\.]+)\s*([a-zA-Z]+)", usage_part)
-        if not m:
-            return None
-        try:
-            val = float(m.group(1))
-            if not (math.isfinite(val) and val >= 0.0):
-                return None
-            unit = m.group(2).lower()
-            if "gib" in unit or unit == "gb":
-                res = val * 1024
-            elif "kib" in unit or unit == "kb":
-                res = val / 1024
-            elif unit == "b":
-                res = val / (1024 * 1024)
-            elif "mib" in unit or unit == "mb":
-                res = val
-            else:
-                return None
-            if math.isfinite(res) and res >= 0.0:
-                return round(res, 2)
-            return None
-        except (ValueError, TypeError):
-            return None
+    from monitor_resources import parse_cpu_percent, parse_memory_to_mib
 
 PROTOCOLS = ["rest", "grpc"]
 PAYLOADS = ["small", "medium", "large"]

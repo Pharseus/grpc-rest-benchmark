@@ -22,6 +22,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from typing import Any, Dict, List, Optional
 from unittest.mock import MagicMock, patch
 
 # Add project root and experiment/k6 to sys.path
@@ -49,6 +50,7 @@ from experiment.scripts.capture_network import (
 )
 from experiment.scripts.monitor_resources import (
     _parse_docker_stats_output,
+    main as monitor_main,
     parse_cpu_percent,
     parse_memory_to_mib,
 )
@@ -1025,11 +1027,12 @@ class TestResourceMonitorReadiness(unittest.TestCase):
         self.assertEqual(parse_cpu_percent(85.5), 85.5)
 
     def test_parse_memory_to_mib_strict_validation(self):
-        # Strict rejection of inf, -inf, nan, negative, empty, malformed
+        # Strict rejection of non-finite, negative, empty, and malformed inputs
         self.assertIsNone(parse_memory_to_mib("infMiB"))
         self.assertIsNone(parse_memory_to_mib("-infMiB"))
         self.assertIsNone(parse_memory_to_mib("NaNMiB"))
         self.assertIsNone(parse_memory_to_mib("-15.0MiB"))
+        self.assertIsNone(parse_memory_to_mib("-0.01GiB"))
         self.assertIsNone(parse_memory_to_mib("N/A"))
         self.assertIsNone(parse_memory_to_mib("--"))
         self.assertIsNone(parse_memory_to_mib("invalid_mem"))
@@ -1037,13 +1040,65 @@ class TestResourceMonitorReadiness(unittest.TestCase):
         self.assertIsNone(parse_memory_to_mib(""))
         self.assertIsNone(parse_memory_to_mib(None))
 
-        # Valid conversions to MiB
-        self.assertEqual(parse_memory_to_mib("15.0MiB / 1GiB"), 15.0)
-        self.assertEqual(parse_memory_to_mib("520.0MiB"), 520.0)
-        self.assertEqual(parse_memory_to_mib("1.5GiB"), 1536.0)
-        self.assertEqual(parse_memory_to_mib("500KiB"), 0.49)
+        # Strict rejection of malformed suffixes, rates, and unknown units
+        self.assertIsNone(parse_memory_to_mib("15.0MiBextra"))
+        self.assertIsNone(parse_memory_to_mib("15.0gibberish"))
+        self.assertIsNone(parse_memory_to_mib("15.0KBps"))
+        self.assertIsNone(parse_memory_to_mib("15.0MB/s"))
+        self.assertIsNone(parse_memory_to_mib("15.0MiB/"))
+        self.assertIsNone(parse_memory_to_mib("/1GiB"))
+        self.assertIsNone(parse_memory_to_mib("15.0MiB / / 1GiB"))
+        self.assertIsNone(parse_memory_to_mib("15.0MiB / invalid_limit"))
+        self.assertIsNone(parse_memory_to_mib("15.0TiB"))
+        self.assertIsNone(parse_memory_to_mib("15.0PB"))
+        self.assertIsNone(parse_memory_to_mib("15.0"))
+
+        # Valid binary units (B, KiB, MiB, GiB)
         self.assertEqual(parse_memory_to_mib("1048576B"), 1.0)
+        self.assertEqual(parse_memory_to_mib("0B"), 0.0)
+        self.assertEqual(parse_memory_to_mib("1024KiB"), 1.0)
+        self.assertEqual(parse_memory_to_mib("2048 KiB"), 2.0)
+        self.assertEqual(parse_memory_to_mib("500KiB"), 0.49)
+        self.assertEqual(parse_memory_to_mib("15.0MiB"), 15.0)
+        self.assertEqual(parse_memory_to_mib("520.0MiB"), 520.0)
         self.assertEqual(parse_memory_to_mib("0.0MiB"), 0.0)
+        self.assertEqual(parse_memory_to_mib("1GiB"), 1024.0)
+        self.assertEqual(parse_memory_to_mib("1.5GiB"), 1536.0)
+        self.assertEqual(parse_memory_to_mib("2 GiB"), 2048.0)
+
+        # Valid decimal units (kB = val * 1,000 / 1,048,576; MB = val * 10^6 / 1024^2; GB = val * 10^9 / 1024^2)
+        self.assertEqual(parse_memory_to_mib("1000kB"), 0.95)
+        self.assertEqual(parse_memory_to_mib("1048.576kB"), 1.0)
+        self.assertEqual(parse_memory_to_mib("2000 kB"), 1.91)
+        self.assertEqual(parse_memory_to_mib("1MB"), 0.95)
+        self.assertEqual(parse_memory_to_mib("100MB"), 95.37)
+        self.assertEqual(parse_memory_to_mib("100 Mb"), 95.37)
+        self.assertEqual(parse_memory_to_mib("1GB"), 953.67)
+        self.assertEqual(parse_memory_to_mib("2 GB"), 1907.35)
+
+        # Exact case-insensitivity across supported units
+        self.assertEqual(parse_memory_to_mib("100mb"), 95.37)
+        self.assertEqual(parse_memory_to_mib("100MB"), 95.37)
+        self.assertEqual(parse_memory_to_mib("100Mb"), 95.37)
+        self.assertEqual(parse_memory_to_mib("100mB"), 95.37)
+        self.assertEqual(parse_memory_to_mib("1gb"), 953.67)
+        self.assertEqual(parse_memory_to_mib("1GB"), 953.67)
+        self.assertEqual(parse_memory_to_mib("1Gb"), 953.67)
+        self.assertEqual(parse_memory_to_mib("1gB"), 953.67)
+        self.assertEqual(parse_memory_to_mib("1024kib"), 1.0)
+        self.assertEqual(parse_memory_to_mib("1024KiB"), 1.0)
+        self.assertEqual(parse_memory_to_mib("1024KIB"), 1.0)
+        self.assertEqual(parse_memory_to_mib("1000kb"), 0.95)
+        self.assertEqual(parse_memory_to_mib("1000KB"), 0.95)
+        self.assertEqual(parse_memory_to_mib("1000kB"), 0.95)
+        self.assertEqual(parse_memory_to_mib("1048576b"), 1.0)
+        self.assertEqual(parse_memory_to_mib("1048576B"), 1.0)
+
+        # Docker USAGE / LIMIT format
+        self.assertEqual(parse_memory_to_mib("15.0MiB / 1GiB"), 15.0)
+        self.assertEqual(parse_memory_to_mib("500KiB / 512MiB"), 0.49)
+        self.assertEqual(parse_memory_to_mib("100MB / 1GB"), 95.37)
+        self.assertEqual(parse_memory_to_mib("1.5GiB / 4GiB"), 1536.0)
 
     def test_readiness_rejects_inf_cpu_and_malformed_memory(self):
         # Sample with inf CPU
@@ -1171,6 +1226,200 @@ class TestResourceMonitorReadiness(unittest.TestCase):
         self.assertFalse(all_ready)
         self.assertFalse(status_map[flag_cap.name])
         self.assertIn(flag_cap.name, missing)
+
+
+class TestResourceMonitorBehaviorIntegration(unittest.TestCase):
+    """
+    Integration tests exercising actual monitor_resources.main() execution
+    with mocked get_docker_container_stats() and temporary file I/O.
+    Validates end-to-end monitor runtime: argument parsing, Docker output consumption,
+    readiness flag emission, CSV writing, and final metadata generation.
+    """
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_res_behavior_")
+        self.test_dir = Path(self.temp_dir)
+        self.output_csv = "monitor_test.csv"
+        self.ready_file = self.test_dir / "ready.flag"
+        self.stop_file = self.test_dir / "stop.flag"
+        self.argv = [
+            "--output-dir", str(self.test_dir),
+            "--output", self.output_csv,
+            "--ready-file", str(self.ready_file),
+            "--stop-file", str(self.stop_file),
+            "--interval", "0.01",
+        ]
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    def _make_stat_row(self, container: str, cpu: str, mem: str, ts: str = "2026-11-10T00:00:00Z") -> Dict[str, str]:
+        return {
+            "timestamp": ts,
+            "run_id": "test_run",
+            "measurement_source": "docker_stats",
+            "container_id": f"id_{container}",
+            "container": container,
+            "cpu_percent": cpu,
+            "mem_usage_raw": mem,
+            "mem_percent": "1.0%",
+            "net_io": "10kB / 10kB",
+            "block_io": "0B / 0B",
+        }
+
+    @patch("experiment.scripts.monitor_resources.get_docker_container_stats")
+    def test_actual_monitor_gateway_valid_ai_invalid_does_not_create_ready_file(self, mock_stats):
+        """Gateway valid + AI Service invalid does not create ready file and yields INCOMPLETE metadata."""
+        def side_effect(*args, **kwargs):
+            self.stop_file.touch()
+            return [
+                self._make_stat_row("gateway", "10.0%", "50.0MiB / 1GiB"),
+                self._make_stat_row("ai-service", "inf", "corrupted_mem"),
+            ]
+        mock_stats.side_effect = side_effect
+        monitor_main(self.argv)
+
+        # Ready flag must NOT be created
+        self.assertFalse(self.ready_file.exists())
+
+        # Metadata must record INCOMPLETE with only gateway valid
+        meta_file = self.test_dir / "monitor_test_meta.json"
+        self.assertTrue(meta_file.exists())
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        self.assertEqual(meta["status"], "INCOMPLETE")
+        self.assertFalse(meta["readiness_achieved"])
+        self.assertEqual(meta["valid_containers"], ["gateway"])
+        self.assertEqual(meta["valid_samples_per_container"], {"gateway": 1})
+
+    @patch("experiment.scripts.monitor_resources.get_docker_container_stats")
+    def test_actual_monitor_ai_valid_gateway_invalid_does_not_create_ready_file(self, mock_stats):
+        """AI Service valid + Gateway invalid does not create ready file and yields INCOMPLETE metadata."""
+        def side_effect(*args, **kwargs):
+            self.stop_file.touch()
+            return [
+                self._make_stat_row("gateway", "-5.0%", "invalid_mem"),
+                self._make_stat_row("ai-service", "75.0%", "250.0MiB / 2GiB"),
+            ]
+        mock_stats.side_effect = side_effect
+        monitor_main(self.argv)
+
+        # Ready flag must NOT be created
+        self.assertFalse(self.ready_file.exists())
+
+        # Metadata must record INCOMPLETE with only ai-service valid
+        meta_file = self.test_dir / "monitor_test_meta.json"
+        self.assertTrue(meta_file.exists())
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        self.assertEqual(meta["status"], "INCOMPLETE")
+        self.assertFalse(meta["readiness_achieved"])
+        self.assertEqual(meta["valid_containers"], ["ai-service"])
+        self.assertEqual(meta["valid_samples_per_container"], {"ai-service": 1})
+
+    @patch("experiment.scripts.monitor_resources.get_docker_container_stats")
+    def test_actual_monitor_both_valid_creates_ready_file_with_valid_json(self, mock_stats):
+        """Both valid containers create ready file with valid JSON content and record VALID metadata."""
+        def side_effect(*args, **kwargs):
+            self.stop_file.touch()
+            return [
+                self._make_stat_row("gateway", "12.5%", "45.0MiB / 1GiB"),
+                self._make_stat_row("ai-service", "85.0%", "512.0MiB / 2GiB"),
+            ]
+        mock_stats.side_effect = side_effect
+        monitor_main(self.argv)
+
+        # Ready flag MUST be created with valid JSON content
+        self.assertTrue(self.ready_file.exists())
+        ready_data = json.loads(self.ready_file.read_text(encoding="utf-8"))
+        self.assertTrue(ready_data["ready"])
+        self.assertEqual(ready_data["containers_verified"], ["ai-service", "gateway"])
+        self.assertEqual(ready_data["sampling_ticks_before_ready"], 1)
+        self.assertIn("timestamp", ready_data)
+        self.assertIsInstance(ready_data["pid"], int)
+
+        # Metadata must record VALID status
+        meta_file = self.test_dir / "monitor_test_meta.json"
+        self.assertTrue(meta_file.exists())
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        self.assertEqual(meta["status"], "VALID")
+        self.assertTrue(meta["readiness_achieved"])
+        self.assertEqual(meta["valid_containers"], ["ai-service", "gateway"])
+        self.assertEqual(meta["valid_samples_per_container"], {"ai-service": 1, "gateway": 1})
+
+        # CSV file must contain the written rows
+        csv_file = self.test_dir / self.output_csv
+        self.assertTrue(csv_file.exists())
+        with open(csv_file, mode="r", encoding="utf-8") as f:
+            reader = list(csv.DictReader(f))
+            self.assertEqual(len(reader), 2)
+            self.assertEqual(reader[0]["container"], "gateway")
+            self.assertEqual(reader[1]["container"], "ai-service")
+
+    @patch("experiment.scripts.monitor_resources.get_docker_container_stats")
+    def test_actual_monitor_malformed_only_results_in_unavailable_metadata(self, mock_stats):
+        """Malformed-only samples result in UNAVAILABLE metadata and no ready file."""
+        def side_effect(*args, **kwargs):
+            self.stop_file.touch()
+            return [
+                self._make_stat_row("gateway", "NaN", "bad_mem"),
+                self._make_stat_row("ai-service", "inf", "15.0MiBextra"),
+            ]
+        mock_stats.side_effect = side_effect
+        monitor_main(self.argv)
+
+        self.assertFalse(self.ready_file.exists())
+
+        meta_file = self.test_dir / "monitor_test_meta.json"
+        self.assertTrue(meta_file.exists())
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        self.assertEqual(meta["status"], "UNAVAILABLE")
+        self.assertFalse(meta["readiness_achieved"])
+        self.assertEqual(meta["valid_containers"], [])
+        self.assertEqual(meta["valid_samples_per_container"], {})
+
+    @patch("experiment.scripts.monitor_resources.get_docker_container_stats")
+    def test_actual_monitor_invalid_samples_never_count_toward_valid_samples_per_container(self, mock_stats):
+        """Invalid samples never increment valid_samples_per_container, preserving diagnostic data."""
+        call_count = 0
+        def side_effect(*args, **kwargs):
+            nonlocal call_count
+            call_count += 1
+            if call_count == 1:
+                # Tick 1: Gateway valid, AI Service invalid
+                return [
+                    self._make_stat_row("gateway", "10.0%", "50.0MiB / 1GiB"),
+                    self._make_stat_row("ai-service", "NaN", "bad_mem"),
+                ]
+            elif call_count == 2:
+                # Tick 2: Gateway invalid, AI Service valid
+                return [
+                    self._make_stat_row("gateway", "inf", "50.0MiB"),
+                    self._make_stat_row("ai-service", "60.0%", "200.0MiB / 2GiB"),
+                ]
+            else:
+                # Tick 3: Both invalid, and touch stop_file
+                self.stop_file.touch()
+                return [
+                    self._make_stat_row("gateway", "-5.0%", "50.0MiB"),
+                    self._make_stat_row("ai-service", "60.0%", "100MiBextra"),
+                ]
+
+        mock_stats.side_effect = side_effect
+        monitor_main(self.argv)
+
+        meta_file = self.test_dir / "monitor_test_meta.json"
+        self.assertTrue(meta_file.exists())
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+
+        # Total rows attempted across ticks: 6
+        self.assertEqual(meta["total_rows"], 6)
+        self.assertEqual(meta["samples_per_container"], {"gateway": 3, "ai-service": 3})
+
+        # Valid samples: invalid samples in Tick 1, 2, 3 must NEVER be counted
+        self.assertEqual(meta["valid_samples_per_container"], {"gateway": 1, "ai-service": 1})
+
+        # Both containers achieved at least one valid sample across the session -> VALID
+        self.assertEqual(meta["status"], "VALID")
+        self.assertTrue(meta["readiness_achieved"])
 
 
 class TestNetworkInterfaceValidation(unittest.TestCase):
