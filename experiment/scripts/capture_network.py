@@ -443,7 +443,15 @@ def main():
 
     if ready_file_path and proc.poll() is None:
         ready_file_path.parent.mkdir(parents=True, exist_ok=True)
-        ready_file_path.touch()
+        ready_info = {
+            "ready": True,
+            "pid": proc.pid,
+            "timestamp": datetime.now(timezone.utc).astimezone().isoformat(),
+            "interface": bridge_iface,
+            "filter": bpf_filter,
+            "pcap_file": str(pcap_path_win),
+        }
+        ready_file_path.write_text(json.dumps(ready_info, indent=2), encoding="utf-8")
 
     try:
         if args.duration > 0:
