@@ -35,6 +35,7 @@ from experiment.k6.run_k6_matrix import (
     _archive_previous_logs,
     _wait_for_ready_flags,
     aggregate_condition_results,
+    build_argument_parser as build_k6_argument_parser,
     build_execution_schedule,
     execute_and_validate_warmup,
     parse_k6_json,
@@ -158,6 +159,35 @@ class TestScheduleAndRepetitions(unittest.TestCase):
         )
         self.assertEqual(len(debug_sched), 1)
         self.assertEqual(debug_sched[0]["execution_id"], "rest_small_vu5_rep1")
+
+    def test_max_executions_argument_parsing_in_matrix_runner(self):
+        from run_experiment import build_argument_parser as build_orchestrator_parser
+
+        # 1. run_k6_matrix with --max-executions
+        parser_k6 = build_k6_argument_parser()
+        args1 = parser_k6.parse_args(["--max-executions", "18"])
+        self.assertEqual(args1.max_executions, 18)
+
+        # 2. run_k6_matrix with alias --exit-when-iteration
+        args2 = parser_k6.parse_args(["--exit-when-iteration", "18"])
+        self.assertEqual(args2.max_executions, 18)
+
+        # 3. Default is None
+        args3 = parser_k6.parse_args([])
+        self.assertIsNone(args3.max_executions)
+
+        # 4. run_experiment with --max-executions
+        parser_orch = build_orchestrator_parser()
+        args4 = parser_orch.parse_args(["--max-executions", "18"])
+        self.assertEqual(args4.max_executions, 18)
+
+        # 5. run_experiment with alias --exit-when-iteration
+        args5 = parser_orch.parse_args(["--exit-when-iteration", "18"])
+        self.assertEqual(args5.max_executions, 18)
+
+        # 6. Default is None
+        args6 = parser_orch.parse_args([])
+        self.assertIsNone(args6.max_executions)
 
 
 class TestWarmupValidation(unittest.TestCase):

@@ -1979,7 +1979,7 @@ def _wait_for_ready_flags(flags: List[Path], timeout_sec: float = 10.0) -> Tuple
     return False, status_map, missing
 
 
-def main():
+def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Execute Grafana k6 Full Benchmark Matrix (54 Independent Executions) with Run Isolation."
     )
@@ -2019,8 +2019,21 @@ def main():
     parser.add_argument("--concurrencies", nargs="+", type=int, default=CONCURRENCIES, help="Concurrencies to test")
     parser.add_argument("--k6-bin", default="k6", help="Path to k6 binary (default: k6)")
     parser.add_argument("--resume", action="store_true", help="Skip executions already validated in selected run directory")
+    parser.add_argument(
+        "--max-executions",
+        "--exit-when-iteration",
+        dest="max_executions",
+        type=int,
+        default=None,
+        help="Maximum number of executions to run in this session before exiting cleanly (e.g., 18)",
+    )
     parser.add_argument("--output-dir", default="", help="Custom output directory (must not be a historical result directory)")
     parser.add_argument("--run-id", default="", help="Custom run identifier for results/runs/<run_id>")
+    return parser
+
+
+def main():
+    parser = build_argument_parser()
     args = parser.parse_args()
 
     iterations_per_vu = args.iterations_per_vu
@@ -2107,6 +2120,7 @@ def main():
             "iterations_per_vu": iterations_per_vu,
             "requests": iterations_per_vu,
             "cooldown": args.cooldown,
+            "max_executions": args.max_executions,
             "warmup_iterations": 1,
             "resource_sampling_interval_sec": 1.0,
         },
@@ -2246,10 +2260,15 @@ def main():
         f"Execution Order: {args.execution_order} (seed={args.order_seed}) | "
         f"Workload: {WORKLOAD_EXECUTOR} ({iterations_per_vu} iters/VU: VU 5=50, VU 10=100, VU 20=200 reqs) | Cooldown: {args.cooldown}s"
     )
+    if args.max_executions is not None:
+        logger.log(
+            f"Session Limit: Will stop after executing {args.max_executions} condition(s) in this session (--max-executions)"
+        )
 
     py_exec = sys.executable
     executions_summary: List[Dict[str, Any]] = []
     prev_procs_terminated = True
+    executed_in_this_session = 0
 
     for idx, item in enumerate(schedule, 1):
         exec_id = item["execution_id"]
@@ -2409,6 +2428,15 @@ def main():
                     writer.writeheader()
                     for r in summary_data.values():
                         writer.writerow({k: ("" if v is None else v) for k, v in r.items()})
+
+            executed_in_this_session += 1
+            if args.max_executions is not None and executed_in_this_session >= args.max_executions:
+                logger.log(
+                    f"\n[Session Limit Reached] Executed {executed_in_this_session} execution(s) in this session "
+                    f"(reached limit: {args.max_executions}). Exiting cleanly.\n"
+                    f"You can continue the remaining executions at any time by specifying --resume."
+                )
+                break
             continue
 
         logger.log(f"  [Warm-up PASSED] Service ready and verified ({warmup_record['duration_sec']}s).")
@@ -2789,6 +2817,15 @@ def main():
             f"Throughput={row['throughput_req_sec']} req/s | Success={row['success_rate']}%"
         )
 
+        executed_in_this_session += 1
+        if args.max_executions is not None and executed_in_this_session >= args.max_executions:
+            logger.log(
+                f"\n[Session Limit Reached] Executed {executed_in_this_session} execution(s) in this session "
+                f"(reached limit: {args.max_executions}). Exiting cleanly.\n"
+                f"You can continue the remaining executions at any time by specifying --resume."
+            )
+            break
+
     # 7. Aggregate across independent repetitions per condition
     all_exec_rows = list(summary_data.values())
     aggregated_rows = aggregate_condition_results(all_exec_rows, configured_repetitions=args.repetitions)
@@ -2807,7 +2844,10 @@ def main():
     incomplete_count = sum(1 for c in executions_summary if c["status"] == "INCOMPLETE")
     skipped_count = sum(1 for c in executions_summary if c["status"] == "SKIPPED")
 
-    overall_status = "PASSED" if failed_count == 0 and incomplete_count == 0 else "COMPLETED_WITH_ISSUES"
+    if len(summary_data) < len(schedule):
+        overall_status = "IN_PROGRESS"
+    else:
+        overall_status = "PASSED" if failed_count == 0 and incomplete_count == 0 else "COMPLETED_WITH_ISSUES"
 
     run_summary_data = {
         "run_id": run_id,

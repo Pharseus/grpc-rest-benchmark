@@ -27,7 +27,7 @@ import time
 import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import List
+from typing import List, Optional
 
 if hasattr(sys.stdout, "reconfigure"):
     try:
@@ -43,7 +43,16 @@ SCRIPTS_DIR = EXPERIMENT_DIR / "scripts"
 RESULTS_DIR = PROJECT_ROOT / "results"
 
 
-def print_banner(run_id: str, run_dir: Path, repetitions: int, execution_order: str, order_seed: int, iterations_per_vu: int = 10):
+def print_banner(
+    run_id: str,
+    run_dir: Path,
+    repetitions: int,
+    execution_order: str,
+    order_seed: int,
+    iterations_per_vu: int = 10,
+    max_executions: Optional[int] = None,
+):
+    limit_line = f"\n  - Session Limit   : Stop after {max_executions} execution(s) (--max-executions)" if max_executions else ""
     banner = f"""
 ================================================================================
 LOCAL BENCHMARK ORCHESTRATOR -- REST vs gRPC (Grafana k6)
@@ -57,7 +66,7 @@ Tuning Parameters:
   - Workload Model  : per-vu-iterations ({iterations_per_vu} iters/VU: VU 5=50, VU 10=100, VU 20=200 reqs)
   - Payload Sizes   : Small (1.00 MB), Medium (2.00 MB), Large (3.00 MB)
   - Conditions      : 18 Conditions x {repetitions} Repetitions = {18 * repetitions} Executions
-  - Execution Order : {execution_order} (seed={order_seed})
+  - Execution Order : {execution_order} (seed={order_seed}){limit_line}
   - Cooldown Pause  : 30 Seconds (Stabilization Interval)
   - Logging         : Run-level (run.log) & Execution-level (logs/<exec_id>/)
   - Run Isolation   : Enabled (Historical results protected)
@@ -200,10 +209,12 @@ def run_benchmarks(
     resume: bool,
     run_dir: Path,
     run_id: str,
+    max_executions: Optional[int] = None,
 ):
     """Executes the benchmark matrix via run_k6_matrix.py with run isolation."""
     total_execs = len(protocols) * len(payloads) * len(concurrencies) * repetitions
-    print(f"Step 3/4: Executing Benchmark Matrix ({total_execs} Independent Executions)...")
+    exec_target_str = f"{max_executions} of {total_execs}" if max_executions else str(total_execs)
+    print(f"Step 3/4: Executing Benchmark Matrix ({exec_target_str} Independent Executions)...")
     cmd = [
         sys.executable,
         str(K6_DIR / "run_k6_matrix.py"),
@@ -232,10 +243,16 @@ def run_benchmarks(
     ]
     if resume:
         cmd.append("--resume")
+    if max_executions is not None:
+        cmd.extend(["--max-executions", str(max_executions)])
 
-    proc = subprocess.run(cmd)
-    if proc.returncode != 0:
-        print(f"\n[WARNING] Benchmark runner exited with code {proc.returncode}")
+    try:
+        proc = subprocess.run(cmd)
+        if proc.returncode != 0:
+            print(f"\n[WARNING] Benchmark runner exited with code {proc.returncode}")
+    except KeyboardInterrupt:
+        print("\n[INTERRUPTED] Benchmark orchestrator stopped by user (Ctrl+C).")
+        sys.exit(130)
 
 
 def print_summary_table(
@@ -301,7 +318,7 @@ def print_summary_table(
         print(f"Failed to display summary table: {e}")
 
 
-def main():
+def build_argument_parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description="Single-terminal local benchmark orchestrator for REST vs gRPC microservices (54 Executions)."
     )
@@ -320,10 +337,23 @@ def main():
     parser.add_argument("--payloads", nargs="+", default=["small", "medium", "large"], help="Payloads to test")
     parser.add_argument("--concurrencies", nargs="+", type=int, default=[5, 10, 20], help="Concurrencies to test")
     parser.add_argument("--resume", action="store_true", help="Resume and skip previously completed executions in selected run")
+    parser.add_argument(
+        "--max-executions",
+        "--exit-when-iteration",
+        dest="max_executions",
+        type=int,
+        default=None,
+        help="Maximum number of executions to run in this session before exiting cleanly (e.g., 18)",
+    )
     parser.add_argument("--no-auto-start", action="store_true", help="Do not attempt to auto-start Docker services")
     parser.add_argument("--k6-bin", default="", help="Custom path to k6 binary")
     parser.add_argument("--output-dir", default="", help="Custom run output directory (default: results/runs/<run_id>)")
     parser.add_argument("--run-id", default="", help="Custom identifier for benchmark run")
+    return parser
+
+
+def main():
+    parser = build_argument_parser()
     args = parser.parse_args()
 
     iterations_per_vu = args.iterations_per_vu
@@ -338,7 +368,15 @@ def main():
         run_id = args.run_id or f"run_{now_str}"
         run_dir = (RESULTS_DIR / "runs" / run_id).resolve()
 
-    print_banner(run_id, run_dir, args.repetitions, args.execution_order, args.order_seed, iterations_per_vu=iterations_per_vu)
+    print_banner(
+        run_id,
+        run_dir,
+        args.repetitions,
+        args.execution_order,
+        args.order_seed,
+        iterations_per_vu=iterations_per_vu,
+        max_executions=args.max_executions,
+    )
 
     # 1. Locate k6
     k6_bin = args.k6_bin or find_k6_binary()
@@ -371,6 +409,7 @@ def main():
         resume=args.resume,
         run_dir=run_dir,
         run_id=run_id,
+        max_executions=args.max_executions,
     )
 
     # 5. Display summary from isolated run directory
