@@ -1,0 +1,144 @@
+{
+    "metrics": {
+        "server_handler_processing_ms": {
+            "avg": 10467.954666666665,
+            "min": 2420.7,
+            "med": 11964.42,
+            "max": 12456.21,
+            "p(90)": 12441.336,
+            "p(95)": 12447.061,
+            "p(99)": 12454.3802
+        },
+        "server_total_ms": {
+            "avg": 10446.739333333333,
+            "min": 2390.64,
+            "med": 11929.19,
+            "max": 12437.95,
+            "p(90)": 12423.202,
+            "p(95)": 12430.039999999999,
+            "p(99)": 12436.368
+        },
+        "data_received": {
+            "count": 23296,
+            "rate": 629.7598675289737
+        },
+        "iterations": {
+            "count": 15,
+            "rate": 0.4054944201980858
+        },
+        "data_sent": {
+            "count": 45037898,
+            "rate": 1217507.7557633684
+        },
+        "successful_requests": {
+            "rate": 0.4054944201980858,
+            "count": 15
+        },
+        "server_deserialization_ms": {
+            "med": 16.9,
+            "max": 37.54,
+            "p(90)": 32.28,
+            "p(95)": 35.31399999999999,
+            "p(99)": 37.0948,
+            "avg": 20.572000000000003,
+            "min": 13.36
+        },
+        "server_preprocessing_ms": {
+            "p(99)": 234.65819999999997,
+            "avg": 162.25,
+            "min": 125.54,
+            "med": 157.15,
+            "max": 238.7,
+            "p(90)": 199.674,
+            "p(95)": 218.49099999999999
+        },
+        "server_adapter_materialization_ms": {
+            "p(99)": 37.0948,
+            "avg": 20.572000000000003,
+            "min": 13.36,
+            "med": 16.9,
+            "max": 37.54,
+            "p(90)": 32.28,
+            "p(95)": 35.31399999999999
+        },
+        "server_queue_wait_ms": {
+            "p(99)": 10060.7828,
+            "avg": 8002.983999999999,
+            "min": 4.05,
+            "med": 9514.87,
+            "max": 10082.76,
+            "p(90)": 9868.632,
+            "p(95)": 9972.874
+        },
+        "vus": {
+            "max": 5,
+            "value": 1,
+            "min": 1
+        },
+        "checks": {
+            "passes": 30,
+            "fails": 0,
+            "thresholds": {
+                "rate==1.0": false
+            },
+            "value": 1
+        },
+        "grpc_req_duration": {
+            "med": 12101.6539,
+            "max": 12564.7975,
+            "p(90)": 12523.0838,
+            "p(95)": 12542.21515,
+            "p(99)": 12560.28103,
+            "avg": 10562.4422,
+            "min": 2510.0569,
+            "thresholds": {
+                "p(95)<180000": false
+            }
+        },
+        "server_inference_ms": {
+            "p(99)": 2690.3507999999997,
+            "avg": 2281.466,
+            "min": 2122.1,
+            "med": 2180.49,
+            "max": 2706.35,
+            "p(90)": 2537.798,
+            "p(95)": 2626.354
+        },
+        "vus_max": {
+            "value": 5,
+            "min": 5,
+            "max": 5
+        },
+        "iteration_duration": {
+            "p(99)": 12620.305808,
+            "avg": 10667.79396,
+            "min": 2697.9547,
+            "med": 12156.0221,
+            "max": 12626.3766,
+            "p(90)": 12573.46356,
+            "p(95)": 12596.022640000001
+        }
+    },
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+                "status is OK": {
+                    "path": "::status is OK",
+                    "id": "d83a99fb6db0de09e9f0d32dd8d2e9d5",
+                    "passes": 15,
+                    "fails": 0,
+                    "name": "status is OK"
+                },
+                "all images received": {
+                    "passes": 15,
+                    "fails": 0,
+                    "name": "all images received",
+                    "path": "::all images received",
+                    "id": "e3ef6e103386b8a2aaa5df8c5853b15e"
+                }
+            }
+    }
+}

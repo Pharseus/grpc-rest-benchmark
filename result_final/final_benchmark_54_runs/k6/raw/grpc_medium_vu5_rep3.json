@@ -1,0 +1,144 @@
+{
+    "metrics": {
+        "server_deserialization_ms": {
+            "p(90)": 25.14,
+            "p(95)": 29.978999999999992,
+            "p(99)": 35.315799999999996,
+            "avg": 16.252,
+            "min": 0.69,
+            "med": 15.21,
+            "max": 36.65
+        },
+        "data_sent": {
+            "count": 30026219,
+            "rate": 1068436.4341767342
+        },
+        "iterations": {
+            "count": 15,
+            "rate": 0.5337517358629474
+        },
+        "server_adapter_materialization_ms": {
+            "avg": 16.252,
+            "min": 0.69,
+            "med": 15.21,
+            "max": 36.65,
+            "p(90)": 25.14,
+            "p(95)": 29.978999999999992,
+            "p(99)": 35.315799999999996
+        },
+        "server_queue_wait_ms": {
+            "avg": 6034.433999999999,
+            "min": 17.23,
+            "med": 6989.25,
+            "max": 7788.65,
+            "p(90)": 7690.018,
+            "p(95)": 7763.071999999999,
+            "p(99)": 7783.5344
+        },
+        "checks": {
+            "passes": 30,
+            "fails": 0,
+            "thresholds": {
+                "rate==1.0": false
+            },
+            "value": 1
+        },
+        "vus": {
+            "value": 1,
+            "min": 1,
+            "max": 5
+        },
+        "vus_max": {
+            "value": 5,
+            "min": 5,
+            "max": 5
+        },
+        "server_handler_processing_ms": {
+            "max": 9723.03,
+            "p(90)": 9572.652,
+            "p(95)": 9629.432999999999,
+            "p(99)": 9704.3106,
+            "avg": 7901.821999999999,
+            "min": 1931.69,
+            "med": 8836.82
+        },
+        "server_preprocessing_ms": {
+            "avg": 333.6853333333333,
+            "min": 266.91,
+            "med": 330.58,
+            "max": 415.31,
+            "p(90)": 405.154,
+            "p(95)": 414.26,
+            "p(99)": 415.1
+        },
+        "grpc_req_duration": {
+            "p(95)": 9673.27815,
+            "p(99)": 9762.03899,
+            "avg": 7993.538253333334,
+            "min": 2068.73,
+            "med": 8879.8012,
+            "max": 9784.2292,
+            "p(90)": 9607.63258,
+            "thresholds": {
+                "p(95)<180000": false
+            }
+        },
+        "server_inference_ms": {
+            "avg": 1511.4066666666668,
+            "min": 1359.47,
+            "med": 1466.27,
+            "max": 1767.31,
+            "p(90)": 1689.546,
+            "p(95)": 1715.4399999999998,
+            "p(99)": 1756.936
+        },
+        "iteration_duration": {
+            "max": 9845.2638,
+            "p(90)": 9643.7921,
+            "p(95)": 9714.66249,
+            "p(99)": 9819.143538,
+            "avg": 8069.348906666666,
+            "min": 2202.6585,
+            "med": 8922.7234
+        },
+        "server_total_ms": {
+            "p(99)": 9662.8514,
+            "avg": 7879.551333333335,
+            "min": 1898.85,
+            "med": 8810.15,
+            "max": 9678.6,
+            "p(90)": 9549.65,
+            "p(95)": 9599.857
+        },
+        "successful_requests": {
+            "count": 15,
+            "rate": 0.5337517358629474
+        },
+        "data_received": {
+            "rate": 533.3247344742571,
+            "count": 14988
+        }
+    },
+    "root_group": {
+        "checks": {
+            "status is OK": {
+                "id": "d83a99fb6db0de09e9f0d32dd8d2e9d5",
+                "passes": 15,
+                "fails": 0,
+                "name": "status is OK",
+                "path": "::status is OK"
+            },
+            "all images received": {
+                "id": "e3ef6e103386b8a2aaa5df8c5853b15e",
+                "passes": 15,
+                "fails": 0,
+                "name": "all images received",
+                "path": "::all images received"
+            }
+        },
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {}
+    }
+}

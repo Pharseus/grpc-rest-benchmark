@@ -1,0 +1,174 @@
+{
+  "run_id": "final_benchmark_54_runs",
+  "run_dir": "D:\\a_kuliah\\SEMESTER 7\\project\\results\\runs\\final_benchmark_54_runs",
+  "start_time": "2026-11-13T11:53:47.243593+07:00",
+  "end_time": "2026-11-13T12:23:12.571389+07:00",
+  "status": "PASSED",
+  "cli_args": {
+    "iterations_per_vu": 3,
+    "requests": null,
+    "cooldown": 30,
+    "repetitions": 3,
+    "execution_order": "interleaved",
+    "order_seed": 42,
+    "protocols": [
+      "rest",
+      "grpc"
+    ],
+    "payloads": [
+      "small",
+      "medium",
+      "large"
+    ],
+    "concurrencies": [
+      5,
+      10,
+      20
+    ],
+    "k6_bin": "k6",
+    "resume": true,
+    "max_executions": 18,
+    "output_dir": "D:\\a_kuliah\\SEMESTER 7\\project\\results\\runs\\final_benchmark_54_runs",
+    "run_id": "final_benchmark_54_runs"
+  },
+  "git": {
+    "branch": "feat/experiment",
+    "commit": "1340ffd31abf12e5b9232291a906b4939c9db3c5",
+    "commit_date": "2026-11-11 22:06:49 +0700",
+    "is_dirty": false
+  },
+  "config": {
+    "protocols": [
+      "rest",
+      "grpc"
+    ],
+    "payloads": [
+      "small",
+      "medium",
+      "large"
+    ],
+    "concurrencies": [
+      5,
+      10,
+      20
+    ],
+    "repetitions": 3,
+    "total_conditions": 18,
+    "total_executions": 54,
+    "execution_order_strategy": "interleaved",
+    "order_seed": 42,
+    "workload_executor": "per-vu-iterations",
+    "workload_version": "per-vu-iterations-v1",
+    "iterations_per_vu": 3,
+    "requests": 3,
+    "cooldown": 30,
+    "max_executions": 18,
+    "warmup_iterations": 1,
+    "resource_sampling_interval_sec": 1.0
+  },
+  "environment": {
+    "python_version": "3.13.7 (tags/v3.13.7:bcee1c3, Aug 14 2025, 14:15:11) [MSC v.1944 64 bit (AMD64)]",
+    "k6_version": "k6.exe v2.2.0 (commit/00a9a1b7f5, go1.26.5, windows/amd64)",
+    "docker_version": "Docker version 29.7.2, build a7dcaa6fdb",
+    "docker_compose_version": "Docker Compose version 5.5.0",
+    "platform": "win32",
+    "scheduler_workers": 1,
+    "queue_capacity": 100,
+    "grpc_max_workers": 50,
+    "ai_model": "microsoft/resnet-50",
+    "device": "cpu"
+  },
+  "manifests": {
+    "small": {
+      "path": "experiment\\manifests\\small.csv",
+      "sha256": "f0188983a3502d62d54bb9854183a994d5fbdfb5c4753445441a17b184c8ddf6",
+      "images_count": 8,
+      "total_bytes": 1000000,
+      "target_bytes": 1000000,
+      "abs_diff_bytes": 0,
+      "selection_seed": "1000042"
+    },
+    "medium": {
+      "path": "experiment\\manifests\\medium.csv",
+      "sha256": "4c641393caaaf9a98257603931b9517c2d0a5fcbe58a9b8559b7a28ca72b6998",
+      "images_count": 14,
+      "total_bytes": 2000000,
+      "target_bytes": 2000000,
+      "abs_diff_bytes": 0,
+      "selection_seed": "2000042"
+    },
+    "large": {
+      "path": "experiment\\manifests\\large.csv",
+      "sha256": "1c79caba355afb2110f43ecc0318682d3b212c2ddc4e879a23a181233ab583fa",
+      "images_count": 20,
+      "total_bytes": 3000000,
+      "target_bytes": 3000000,
+      "abs_diff_bytes": 0,
+      "selection_seed": "3000042"
+    }
+  },
+  "execution_order": [
+    "rest_large_vu5_rep1",
+    "grpc_large_vu5_rep1",
+    "grpc_large_vu20_rep1",
+    "rest_large_vu20_rep1",
+    "rest_large_vu10_rep1",
+    "grpc_large_vu10_rep1",
+    "grpc_small_vu20_rep1",
+    "rest_small_vu20_rep1",
+    "rest_medium_vu5_rep1",
+    "grpc_medium_vu5_rep1",
+    "grpc_small_vu10_rep1",
+    "rest_small_vu10_rep1",
+    "rest_medium_vu20_rep1",
+    "grpc_medium_vu20_rep1",
+    "grpc_medium_vu10_rep1",
+    "rest_medium_vu10_rep1",
+    "rest_small_vu5_rep1",
+    "grpc_small_vu5_rep1",
+    "grpc_medium_vu10_rep2",
+    "rest_medium_vu10_rep2",
+    "rest_medium_vu20_rep2",
+    "grpc_medium_vu20_rep2",
+    "grpc_small_vu5_rep2",
+    "rest_small_vu5_rep2",
+    "rest_small_vu20_rep2",
+    "grpc_small_vu20_rep2",
+    "grpc_large_vu20_rep2",
+    "rest_large_vu20_rep2",
+    "rest_medium_vu5_rep2",
+    "grpc_medium_vu5_rep2",
+    "grpc_large_vu10_rep2",
+    "rest_large_vu10_rep2",
+    "rest_small_vu10_rep2",
+    "grpc_small_vu10_rep2",
+    "grpc_large_vu5_rep2",
+    "rest_large_vu5_rep2",
+    "rest_large_vu10_rep3",
+    "grpc_large_vu10_rep3",
+    "grpc_large_vu20_rep3",
+    "rest_large_vu20_rep3",
+    "rest_small_vu10_rep3",
+    "grpc_small_vu10_rep3",
+    "grpc_medium_vu20_rep3",
+    "rest_medium_vu20_rep3",
+    "rest_small_vu5_rep3",
+    "grpc_small_vu5_rep3",
+    "grpc_small_vu20_rep3",
+    "rest_small_vu20_rep3",
+    "rest_medium_vu5_rep3",
+    "grpc_medium_vu5_rep3",
+    "grpc_large_vu5_rep3",
+    "rest_large_vu5_rep3",
+    "rest_medium_vu10_rep3",
+    "grpc_medium_vu10_rep3"
+  ],
+  "run_summary": {
+    "overall_status": "PASSED",
+    "total_executions": 54,
+    "passed_conditions": 18,
+    "failed_conditions": 0,
+    "incomplete_conditions": 0,
+    "skipped_conditions": 36
+  }
+}
