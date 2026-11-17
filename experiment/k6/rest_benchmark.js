@@ -58,7 +58,8 @@ function getMultipartPayload() {
 const serverPrepTime = new Trend('server_preprocessing_ms');
 const serverInfTime = new Trend('server_inference_ms');
 const serverMatTime = new Trend('server_adapter_materialization_ms');
-const serverDeserTime = new Trend('server_deserialization_ms'); // Backward-compatible alias
+// DEPRECATED backward-compatible alias for server_adapter_materialization_ms (does NOT measure multipart wire parsing)
+const serverDeserTime = new Trend('server_deserialization_ms');
 const serverQueueTime = new Trend('server_queue_wait_ms');
 const serverHandlerTime = new Trend('server_handler_processing_ms');
 const serverTotalTime = new Trend('server_total_ms');

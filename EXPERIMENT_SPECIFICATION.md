@@ -128,11 +128,14 @@ The test duration, ramp-up behavior, warm-up procedure, and container reset proc
 
 ## 6. Measurement Definitions
 
-### 6.1 Response Time
+### 6.1 Response Time and Internal Timing Boundaries
 
-Response time is measured from the client perspective using k6. It represents the elapsed time from sending a request until the complete response is received.
+Response time is measured from the client perspective using k6 (`http_req_duration` for REST, `grpc_req_duration` for gRPC). It represents the elapsed time from sending a request until the complete response is received, and **remains the primary protocol comparison metric**.
 
-The exact k6 metric and aggregation method used in the final analysis must be recorded.
+Internal diagnostic timings recorded by the AI Service fall into two distinct categories:
+- **Comparable Shared Inference Metrics** (`queue_wait_ms`, `preprocessing_ms`, `inference_ms`, `total_ms`): Measured identically inside the shared `InferenceScheduler` and `SharedInferenceService` for both protocols.
+- **Adapter-Local Non-Comparable Metrics** (`adapter_input_materialization_ms`, `handler_processing_ms`): Not directly comparable across protocols because framework parsing/deserialization occurs *before* handler entry (`python-multipart` in FastAPI vs. `grpcio` C-core Protobuf in gRPC) and response serialization/transmission occurs *after* handler timing stops. Legacy aliases (`deserialization_ms`, `server_processing_ms`) are retained only for backward compatibility and do not measure wire deserialization.
+- **Outside-Handler Residual** (`mean_estimated_outside_handler_residual_ms = mean_latency_ms - mean_handler_processing_ms`): Encompasses Gateway forwarding, framework parsing/serialization, socket I/O, and network transit; it must not be interpreted as pure physical network latency.
 
 ### 6.2 Throughput
 
@@ -140,18 +143,22 @@ Throughput represents the number of successfully completed requests per unit of 
 
 The calculation and reporting unit must be consistent across both protocols.
 
-### 6.3 CPU Utilization and Sampled Peak Semantics
+### 6.3 CPU Utilization, WSL2 Resource Pool, and Sampled Peak Semantics
 
-CPU utilization is collected directly for the Gateway and AI Service Docker containers via periodic `docker stats --no-stream` polling at a fixed 1.0-second interval (`monitor_resources.py`).
+The benchmark executes Docker containers (`gateway` and `ai-service`) inside a **WSL2 Linux virtual machine** configured with **4 logical processors (`processors=4`) and 4 GB memory (`memory=4GB`, ~3.8 GiB visible in Linux; `swap=4GB`)**. Neither container defines individual Docker Compose `cpus` or `mem_limit` caps (`NanoCpus=0`, `Memory=0`); both containers share the WSL2 resource pool.
+
+CPU utilization is collected directly for the Gateway and AI Service Docker containers via periodic `docker stats --no-stream` polling (`monitor_resources.py`).
 
 **Methodology, Readiness, and Limitations:**
-- **Sampled Peak Semantics**: Reported peak CPU values (`gateway_peak_cpu_percent`, `ai_peak_cpu_percent`) represent the maximum sampled value observed across discrete 1.0-second polling ticks during the measured benchmark, not continuous kernel hardware counters. Peaks may underestimate transient spikes that occur entirely within polling intervals.
+- **Docker Multi-Core CPU Convention**: Docker `CPUPerc` reports utilization normalized to **one logical CPU core = 100%**. Multi-threaded CPU inference in `ai-service` can therefore exceed `100%` (up to ~200–225% across multiple vCPUs).
+- **Configured vs. Effective Sampling Interval**: `monitor_resources.py` is configured with `--interval 1.0` (`configured_sampling_interval_sec`), but each `wsl docker stats --no-stream` invocation incurs Docker's internal 1.0-second delta window plus WSL process startup overhead, yielding an **effective observed sampling cadence of ~2.0–2.1 seconds** (`effective_sampling_interval_sec`).
+- **Sampled Peak Semantics**: Reported peak CPU values (`gateway_peak_cpu_percent`, `ai_peak_cpu_percent`) represent the maximum sampled value observed across discrete polling ticks during the measured benchmark, not continuous kernel hardware counters or instantaneous maxima. Peaks may underestimate transient spikes that occur between polling intervals.
 - **Readiness Gate**: The resource monitor signals readiness (`--ready-file`) only after collecting valid, parseable samples from **both** target containers (`gateway` and `ai-service`). If either container fails to report valid samples within a 10.0-second timeout, the orchestrator safely halts execution before launching k6.
 - **Completeness Criteria**: An execution artifact is considered valid only when both Gateway and AI Service have valid CPU and memory measurements. Missing values remain explicitly `None` / `NaN` (never coerced to `0.0`). Incomplete resource captures mark the execution as `INCOMPLETE` while preserving diagnostic records for inspection.
 
 ### 6.4 Memory Utilization and Sampled Peak Semantics
 
-Memory consumption is collected synchronously alongside CPU utilization via `docker stats --no-stream` at 1.0-second intervals.
+Memory consumption is collected synchronously alongside CPU utilization via `docker stats --no-stream` at the same discrete polling cadence (`1.0s` configured, `~2.0–2.1s` effective).
 
 **Methodology, Readiness, and Limitations:**
 - **Sampled Peak Semantics**: Reported individual peak memory values (`gateway_peak_mem_mib`, `ai_peak_mem_mib`) represent the highest discrete observation recorded for each respective container during the run.

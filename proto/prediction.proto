@@ -23,6 +23,11 @@ message Prediction {
 }
 
 // Diagnostic timing measurements (in milliseconds) recorded by AI service.
+// Comparable across REST and gRPC (shared inference pipeline):
+//   - preprocessing_ms, inference_ms, total_ms, queue_wait_ms
+// Adapter-local diagnostics (NOT directly comparable across protocols due to
+// framework parsing/deserialization and response serialization occurring outside handlers):
+//   - adapter_input_materialization_ms, handler_processing_ms
 message DiagnosticTiming {
     double preprocessing_ms = 1;
     double inference_ms = 2;

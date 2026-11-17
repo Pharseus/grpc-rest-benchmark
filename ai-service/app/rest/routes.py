@@ -26,6 +26,14 @@ async def predict_rest(images: List[UploadFile] = File(...)):
     """
     REST endpoint receiving binary image uploads via multipart/form-data.
     Materializes binary input and submits to the SharedInferenceScheduler.
+
+    Timing Boundary Note:
+    - FastAPI/Starlette + python-multipart parses the multipart/form-data HTTP body
+      BEFORE this endpoint handler executes.
+    - `adapter_input_materialization_ms` measures reading already-parsed UploadFile
+      streams (`await file.read()`) into in-memory bytes, NOT wire deserialization.
+    - `handler_processing_ms` stops BEFORE `JSONResponse` serialization and socket I/O,
+      and is NOT boundary-equivalent to gRPC `handler_processing_ms`.
     """
     t_handler_start = time.perf_counter()
     if not images:
@@ -34,7 +42,7 @@ async def predict_rest(images: List[UploadFile] = File(...)):
             detail="No images provided in request"
         )
 
-    # Adapter input materialization: read multipart UploadFile binary streams into in-memory bytes
+    # Adapter input materialization: read already-parsed multipart UploadFile streams into in-memory bytes
     t_mat_start = time.perf_counter()
     items = []
     for file in images:
@@ -56,13 +64,14 @@ async def predict_rest(images: List[UploadFile] = File(...)):
         result = await asyncio.wrap_future(future)
         if "timing" in result:
             result["timing"]["adapter_input_materialization_ms"] = mat_duration_ms
-            # Backward-compatible alias for historical scripts
+            # DEPRECATED backward-compatible alias (does NOT measure wire multipart deserialization)
             result["timing"]["deserialization_ms"] = mat_duration_ms
             
             # Handler processing duration measured before returning JSONResponse
-            # (excludes ASGI framework wire serialization and socket I/O)
+            # (excludes multipart parsing before handler entry, JSONResponse.render(), and socket I/O)
             handler_proc_ms = round((time.perf_counter() - t_handler_start) * 1000, 2)
             result["timing"]["handler_processing_ms"] = handler_proc_ms
+            # DEPRECATED backward-compatible alias for handler_processing_ms
             result["timing"]["server_processing_ms"] = handler_proc_ms
         return JSONResponse(content=result)
     except Exception as e:

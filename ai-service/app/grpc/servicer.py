@@ -17,6 +17,18 @@ class PredictionServicer(prediction_pb2_grpc.PredictionServiceServicer):
     """
 
     def Predict(self, request: prediction_pb2.PredictionRequest, context: grpc.ServicerContext) -> prediction_pb2.PredictionResponse:
+        """
+        gRPC Predict RPC handler.
+
+        Timing Boundary Note:
+        - grpcio C-core receives HTTP/2 frames and deserializes the Protobuf
+          PredictionRequest BEFORE this method is invoked.
+        - `adapter_input_materialization_ms` measures unpacking already-deserialized
+          `request.images` into Python tuples, NOT Protobuf wire deserialization.
+        - `handler_processing_ms` stops BEFORE DiagnosticTiming/PredictionResponse
+          construction, Protobuf wire serialization, and HTTP/2 socket transmission,
+          and is NOT boundary-equivalent to REST `handler_processing_ms`.
+        """
         t_handler_start = time.perf_counter()
 
         if not model_manager.is_ready():
@@ -25,7 +37,7 @@ class PredictionServicer(prediction_pb2_grpc.PredictionServiceServicer):
         if not request.images:
             context.abort(grpc.StatusCode.INVALID_ARGUMENT, "No images provided in PredictionRequest")
 
-        # Adapter input materialization: unpack Protobuf image payloads into internal tuples
+        # Adapter input materialization: unpack already-deserialized Protobuf image payloads into internal tuples
         t_mat_start = time.perf_counter()
         items = [(img.filename, img.content) for img in request.images]
         mat_duration_ms = round((time.perf_counter() - t_mat_start) * 1000, 2)
@@ -53,8 +65,8 @@ class PredictionServicer(prediction_pb2_grpc.PredictionServiceServicer):
             for p in result["predictions"]
         ]
 
-        # Handler processing measured before returning response
-        # (excludes gRPC C-core wire serialization and socket I/O)
+        # Handler processing measured before DiagnosticTiming/PredictionResponse construction
+        # (excludes Protobuf deserialization before entry and gRPC C-core wire serialization/I/O after return)
         handler_proc_ms = round((time.perf_counter() - t_handler_start) * 1000, 2)
 
         timing = prediction_pb2.DiagnosticTiming(

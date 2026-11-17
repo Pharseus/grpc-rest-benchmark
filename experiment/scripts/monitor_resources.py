@@ -338,12 +338,21 @@ def main(argv: Optional[List[str]] = None):
         else:
             status = "UNAVAILABLE"
 
+        effective_sampling_interval = (
+            round(duration_sec / sampling_ticks, 3)
+            if sampling_ticks > 0 and duration_sec > 0
+            else None
+        )
+
         meta_payload: Dict[str, Any] = {
             "run_id": run_id,
             "output_csv": str(output_file),
             "measurement_source": "docker_stats" if total_rows > 0 else "UNAVAILABLE",
             "metric_type": "sampled_peak",
-            "sampling_semantics": "Sampled Peak utilization across discrete polling intervals, not continuous absolute peak.",
+            "sampling_semantics": (
+                "Sampled Peak utilization across discrete polling intervals, not continuous absolute peak. "
+                "Effective cadence may exceed configured interval due to docker stats delta and WSL invocation overhead."
+            ),
             "status": status,
             "readiness_achieved": ready_signaled,
             "containers_requested": args.containers,
@@ -353,11 +362,13 @@ def main(argv: Optional[List[str]] = None):
             "sampling_ticks": sampling_ticks,
             "total_rows": total_rows,
             "sampling_interval_sec": args.interval,
+            "configured_sampling_interval_sec": args.interval,
+            "effective_sampling_interval_sec": effective_sampling_interval,
             "start_time": start_time_iso,
             "end_time": end_time_iso,
             "duration_sec": duration_sec,
             "granularity_warning": (
-                "Short benchmark duration (< 3s) with 1s docker stats polling yields sparse samples."
+                "Short benchmark duration (< 3s) with periodic docker stats polling yields sparse samples."
                 if sampling_ticks < 3
                 else None
             ),

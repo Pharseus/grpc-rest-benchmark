@@ -451,7 +451,6 @@ def parse_k6_json(json_path: Path, proto: str) -> dict:
         "mean_processing_ms": mean_handler,
         "mean_estimated_outside_handler_residual_ms": mean_residual,
         "mean_outside_handler_residual_ms": mean_residual,
-        "mean_network_transit_ms": mean_residual,
         "data_sent_mb": round(float(sent.get("count", 0)) / (1024 * 1024), 2) if "count" in sent else None,
         "data_received_mb": round(float(received.get("count", 0)) / (1024 * 1024), 2) if "count" in received else None,
         "data_sent_bytes": int(sent.get("count", 0)) if "count" in sent else None,
@@ -488,6 +487,8 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
         "peak_mem_mib": None,
         "resource_sample_count": 0,
         "resource_sampling_interval_sec": 1.0,
+        "configured_sampling_interval_sec": 1.0,
+        "effective_sampling_interval_sec": None,
         "metric_type": "sampled_peak",
         "status": "UNAVAILABLE",
     }
@@ -496,11 +497,17 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
 
     meta_path = res_csv_path.parent / f"{res_csv_path.stem}_meta.json"
     sampling_interval = 1.0
+    effective_sampling_interval = None
     if meta_path.exists():
         try:
             with open(meta_path, "r", encoding="utf-8") as mf:
                 mdata = json.load(mf)
-            sampling_interval = float(mdata.get("sampling_interval_sec", 1.0))
+            sampling_interval = float(mdata.get("configured_sampling_interval_sec", mdata.get("sampling_interval_sec", 1.0)))
+            raw_eff = mdata.get("effective_sampling_interval_sec")
+            if raw_eff is not None:
+                eff_val = float(raw_eff)
+                if math.isfinite(eff_val) and eff_val > 0.0:
+                    effective_sampling_interval = round(eff_val, 3)
             if mdata.get("measurement_source") not in (None, "docker_stats"):
                 return empty_result
         except Exception:
@@ -610,6 +617,8 @@ def parse_resource_metrics(res_csv_path: Path) -> dict:
             "peak_mem_mib": combined_peak_mem if combined_peak_mem is not None else (round(max(all_mems), 2) if all_mems else None),
             "resource_sample_count": sample_ticks,
             "resource_sampling_interval_sec": sampling_interval,
+            "configured_sampling_interval_sec": sampling_interval,
+            "effective_sampling_interval_sec": effective_sampling_interval,
             "metric_type": "sampled_peak",
             "status": status,
         }
@@ -906,6 +915,43 @@ def get_cmd_version(cmd: list, try_wsl_fallback: bool = False) -> str:
         except Exception:
             continue
     return "UNAVAILABLE"
+
+
+def get_docker_host_resources() -> dict:
+    """
+    Dynamically queries Docker Engine host CPU count (NCPU) and total memory (MemTotal).
+    Never hardcodes values or substitutes 0 when Docker info is unavailable.
+    """
+    cmd = ["docker", "info", "--format", "{{.NCPU}},{{.MemTotal}}"]
+    candidates = [cmd]
+    if sys.platform == "win32":
+        candidates.append(["wsl"] + cmd)
+    for c in candidates:
+        try:
+            res = subprocess.run(c, capture_output=True, text=True, timeout=5)
+            if res.returncode == 0 and res.stdout.strip():
+                line = res.stdout.strip().splitlines()[0]
+                parts = [p.strip() for p in line.split(",")]
+                if len(parts) == 2:
+                    ncpu = int(parts[0])
+                    mem_bytes = int(parts[1])
+                    if ncpu > 0 and mem_bytes > 0:
+                        return {
+                            "docker_host_ncpu": ncpu,
+                            "docker_host_mem_bytes": mem_bytes,
+                            "docker_host_mem_gib": round(mem_bytes / (1024 ** 3), 3),
+                            "resource_metadata_status": "AVAILABLE",
+                            "resource_metadata_warning": None,
+                        }
+        except Exception:
+            continue
+    return {
+        "docker_host_ncpu": None,
+        "docker_host_mem_bytes": None,
+        "docker_host_mem_gib": None,
+        "resource_metadata_status": "UNAVAILABLE",
+        "resource_metadata_warning": "Unable to query Docker Engine NCPU/MemTotal dynamically.",
+    }
 
 
 def compute_manifest_checksums(root: Path) -> dict:
@@ -1370,7 +1416,6 @@ def aggregate_condition_results(
             "max_estimated_outside_handler_residual_ms": _safe_max(residual_vals),
             "mean_outside_handler_residual_ms": _safe_mean(residual_vals),
             "sd_outside_handler_residual_ms": _safe_stdev(residual_vals),
-            "mean_network_transit_ms": _safe_mean(residual_vals),
             # Container resource summaries (Gateway and AI Service separated)
             "gateway_avg_cpu_percent": _safe_mean(gw_avg_cpus),
             "gateway_avg_cpu_sd_percent": _safe_stdev(gw_avg_cpus),
@@ -2130,6 +2175,9 @@ def main():
             "docker_version": docker_ver,
             "docker_compose_version": compose_ver,
             "platform": sys.platform,
+            "resource_pool_scope": "wsl2_shared_vm",
+            "container_resource_limits_configured": False,
+            **get_docker_host_resources(),
             "scheduler_workers": 1,
             "queue_capacity": 100,
             "grpc_max_workers": 50,
@@ -2208,7 +2256,6 @@ def main():
         "mean_processing_ms",
         "mean_estimated_outside_handler_residual_ms",
         "mean_outside_handler_residual_ms",
-        "mean_network_transit_ms",
         "gateway_peak_cpu_percent",
         "gateway_avg_cpu_percent",
         "gateway_avg_mem_mib",
@@ -2593,7 +2640,6 @@ def main():
                 "mean_processing_ms": None,
                 "mean_estimated_outside_handler_residual_ms": None,
                 "mean_outside_handler_residual_ms": None,
-                "mean_network_transit_ms": None,
                 "data_sent_mb": None,
                 "data_received_mb": None,
                 "data_sent_bytes": None,
@@ -2781,7 +2827,6 @@ def main():
             "mean_processing_ms": stats.get("mean_processing_ms"),
             "mean_estimated_outside_handler_residual_ms": stats.get("mean_estimated_outside_handler_residual_ms"),
             "mean_outside_handler_residual_ms": stats.get("mean_outside_handler_residual_ms"),
-            "mean_network_transit_ms": stats.get("mean_network_transit_ms"),
             "gateway_peak_cpu_percent": res_stats.get("gateway_peak_cpu_percent"),
             "gateway_avg_cpu_percent": res_stats.get("gateway_avg_cpu_percent"),
             "gateway_avg_mem_mib": res_stats.get("gateway_avg_mem_mib"),

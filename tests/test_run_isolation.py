@@ -38,6 +38,7 @@ from experiment.k6.run_k6_matrix import (
     build_argument_parser as build_k6_argument_parser,
     build_execution_schedule,
     execute_and_validate_warmup,
+    get_docker_host_resources,
     parse_k6_json,
     parse_network_metrics,
     parse_resource_metrics,
@@ -1669,6 +1670,106 @@ class TestChartGenerationDecoupling(unittest.TestCase):
 
         self.assertFalse((self.charts_dir / "network_capture_traffic_comparison.png").exists())
         self.assertFalse((self.charts_dir / "k6_client_data_sent_comparison.png").exists())
+
+
+class TestMeasurementIntegrityAndResourceMetadata(unittest.TestCase):
+    """Validates improved timing diagnostic naming and WSL2/Docker resource metadata."""
+
+    def setUp(self):
+        self.temp_dir = tempfile.mkdtemp(prefix="test_measurement_integrity_")
+        self.test_dir = Path(self.temp_dir)
+
+    def tearDown(self):
+        shutil.rmtree(self.temp_dir, ignore_errors=True)
+
+    @patch("experiment.k6.run_k6_matrix.subprocess.run")
+    def test_docker_host_resources_captured_dynamically(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=0, stdout="4,4106862592\n", stderr="")
+        res = get_docker_host_resources()
+        self.assertEqual(res["docker_host_ncpu"], 4)
+        self.assertEqual(res["docker_host_mem_bytes"], 4106862592)
+        self.assertAlmostEqual(res["docker_host_mem_gib"], 3.825, places=3)
+        self.assertEqual(res["resource_metadata_status"], "AVAILABLE")
+        self.assertIsNone(res["resource_metadata_warning"])
+
+    @patch("experiment.k6.run_k6_matrix.subprocess.run")
+    def test_docker_host_resources_unavailable_never_zero(self, mock_run):
+        mock_run.return_value = MagicMock(returncode=1, stdout="", stderr="daemon not running")
+        res = get_docker_host_resources()
+        self.assertIsNone(res["docker_host_ncpu"])
+        self.assertIsNone(res["docker_host_mem_bytes"])
+        self.assertIsNone(res["docker_host_mem_gib"])
+        self.assertEqual(res["resource_metadata_status"], "UNAVAILABLE")
+        self.assertIsNotNone(res["resource_metadata_warning"])
+
+    @patch("experiment.scripts.monitor_resources.get_docker_container_stats")
+    def test_monitor_records_configured_and_effective_sampling_interval(self, mock_stats):
+        stop_file = self.test_dir / "stop.flag"
+        ready_file = self.test_dir / "ready.flag"
+
+        def side_effect(*args, **kwargs):
+            stop_file.touch()
+            return [
+                {
+                    "timestamp": "2026-11-17T00:00:00+00:00",
+                    "run_id": "cadence_test",
+                    "measurement_source": "docker_stats",
+                    "container_id": "gw1",
+                    "container": "gateway",
+                    "cpu_percent": "2.50",
+                    "mem_usage_raw": "20.0MiB / 3.825GiB",
+                    "mem_percent": "0.51",
+                    "net_io": "1MB / 1MB",
+                    "block_io": "0B / 0B",
+                },
+                {
+                    "timestamp": "2026-11-17T00:00:00+00:00",
+                    "run_id": "cadence_test",
+                    "measurement_source": "docker_stats",
+                    "container_id": "ai1",
+                    "container": "ai-service",
+                    "cpu_percent": "185.00",
+                    "mem_usage_raw": "900.0MiB / 3.825GiB",
+                    "mem_percent": "22.98",
+                    "net_io": "1MB / 1MB",
+                    "block_io": "0B / 0B",
+                },
+            ]
+
+        mock_stats.side_effect = side_effect
+        monitor_main([
+            "--output", "cadence_resources.csv",
+            "--output-dir", str(self.test_dir),
+            "--interval", "1.0",
+            "--stop-file", str(stop_file),
+            "--ready-file", str(ready_file),
+            "--run-id", "cadence_test",
+        ])
+
+        meta = json.loads((self.test_dir / "cadence_resources_meta.json").read_text(encoding="utf-8"))
+        self.assertEqual(meta["configured_sampling_interval_sec"], 1.0)
+        self.assertEqual(meta["sampling_interval_sec"], 1.0)
+        self.assertIsNotNone(meta["effective_sampling_interval_sec"])
+        self.assertGreater(meta["effective_sampling_interval_sec"], 0.0)
+
+        parsed = parse_resource_metrics(self.test_dir / "cadence_resources.csv")
+        self.assertEqual(parsed["configured_sampling_interval_sec"], 1.0)
+        self.assertEqual(parsed["effective_sampling_interval_sec"], meta["effective_sampling_interval_sec"])
+
+    def test_parse_k6_json_omits_misleading_network_transit_alias(self):
+        k6_json = self.test_dir / "sample_k6.json"
+        k6_json.write_text(json.dumps({
+            "metrics": {
+                "http_req_duration": {"avg": 100.0, "med": 95.0, "min": 80.0, "max": 120.0, "p(90)": 110.0, "p(95)": 115.0, "p(99)": 119.0, "count": 10},
+                "server_handler_processing_ms": {"avg": 85.0},
+                "successful_requests": {"count": 10, "rate": 2.0},
+                "iterations": {"count": 10, "rate": 2.0},
+            }
+        }), encoding="utf-8")
+
+        parsed = parse_k6_json(k6_json, proto="rest")
+        self.assertEqual(parsed["mean_estimated_outside_handler_residual_ms"], 15.0)
+        self.assertNotIn("mean_network_transit_ms", parsed)
 
 
 if __name__ == "__main__":
