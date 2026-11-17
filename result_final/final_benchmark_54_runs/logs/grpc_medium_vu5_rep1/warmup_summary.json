@@ -1,0 +1,144 @@
+{
+    "root_group": {
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e",
+        "groups": {},
+        "checks": {
+                "status is OK": {
+                    "name": "status is OK",
+                    "path": "::status is OK",
+                    "id": "d83a99fb6db0de09e9f0d32dd8d2e9d5",
+                    "passes": 1,
+                    "fails": 0
+                },
+                "all images received": {
+                    "fails": 0,
+                    "name": "all images received",
+                    "path": "::all images received",
+                    "id": "e3ef6e103386b8a2aaa5df8c5853b15e",
+                    "passes": 1
+                }
+            }
+    },
+    "metrics": {
+        "successful_requests": {
+            "count": 1,
+            "rate": 0.4763535251971008
+        },
+        "iteration_duration": {
+            "p(99)": 2076.7484,
+            "avg": 2076.7484,
+            "min": 2076.7484,
+            "med": 2076.7484,
+            "max": 2076.7484,
+            "p(90)": 2076.7484,
+            "p(95)": 2076.7484
+        },
+        "server_total_ms": {
+            "p(95)": 1918.64,
+            "p(99)": 1918.64,
+            "avg": 1918.64,
+            "min": 1918.64,
+            "med": 1918.64,
+            "max": 1918.64,
+            "p(90)": 1918.64
+        },
+        "server_handler_processing_ms": {
+            "p(90)": 1933.81,
+            "p(95)": 1933.81,
+            "p(99)": 1933.81,
+            "avg": 1933.81,
+            "min": 1933.81,
+            "med": 1933.81,
+            "max": 1933.81
+        },
+        "server_deserialization_ms": {
+            "max": 9.31,
+            "p(90)": 9.31,
+            "p(95)": 9.31,
+            "p(99)": 9.31,
+            "avg": 9.31,
+            "min": 9.31,
+            "med": 9.31
+        },
+        "server_adapter_materialization_ms": {
+            "p(95)": 9.31,
+            "p(99)": 9.31,
+            "avg": 9.31,
+            "min": 9.31,
+            "med": 9.31,
+            "max": 9.31,
+            "p(90)": 9.31
+        },
+        "data_received": {
+            "count": 1247,
+            "rate": 594.0128459207847
+        },
+        "server_queue_wait_ms": {
+            "avg": 0.19,
+            "min": 0.19,
+            "med": 0.19,
+            "max": 0.19,
+            "p(90)": 0.19,
+            "p(95)": 0.19,
+            "p(99)": 0.19
+        },
+        "vus_max": {
+            "min": 1,
+            "max": 1,
+            "value": 1
+        },
+        "server_inference_ms": {
+            "med": 1396.81,
+            "max": 1396.81,
+            "p(90)": 1396.81,
+            "p(95)": 1396.81,
+            "p(99)": 1396.81,
+            "avg": 1396.81,
+            "min": 1396.81
+        },
+        "data_sent": {
+            "count": 2001913,
+            "rate": 953618.3146879036
+        },
+        "checks": {
+            "passes": 2,
+            "fails": 0,
+            "thresholds": {
+                "rate==1.0": false
+            },
+            "value": 1
+        },
+        "vus": {
+            "value": 1,
+            "min": 1,
+            "max": 1
+        },
+        "grpc_req_duration": {
+            "max": 2014.8751,
+            "p(90)": 2014.8751,
+            "p(95)": 2014.8751,
+            "p(99)": 2014.8751,
+            "avg": 2014.8751,
+            "min": 2014.8751,
+            "med": 2014.8751,
+            "thresholds": {
+                "p(95)<180000": false
+            }
+        },
+        "server_preprocessing_ms": {
+            "p(90)": 521.61,
+            "p(95)": 521.61,
+            "p(99)": 521.61,
+            "avg": 521.61,
+            "min": 521.61,
+            "med": 521.61,
+            "max": 521.61
+        },
+        "iterations": {
+            "count": 1,
+            "rate": 0.4763535251971008
+        }
+    }
+}

@@ -1,0 +1,66 @@
+{
+  "execution_id": "grpc_large_vu10_rep3",
+  "condition_id": "grpc_large_vu10",
+  "repetition": 3,
+  "sequence_index": 38,
+  "previous_processes_terminated": true,
+  "cooldown_configured_sec": 30,
+  "cooldown_actual_sec": 30.01,
+  "warmup": {
+    "start_time": "2026-11-13T11:56:09.700311+07:00",
+    "duration_sec": 2.839,
+    "return_code": 0,
+    "pre_health": {
+      "timestamp": "2026-11-13T11:56:09.674539+07:00",
+      "healthy": true,
+      "gateway_rest_healthy": true,
+      "ai_service_ready": true,
+      "gateway_grpc_listening": true,
+      "issues": []
+    },
+    "post_health": {
+      "timestamp": "2026-11-13T11:56:12.539335+07:00",
+      "healthy": true,
+      "gateway_rest_healthy": true,
+      "ai_service_ready": true,
+      "gateway_grpc_listening": true,
+      "issues": []
+    },
+    "warmup_stats": {
+      "total_requests": 1,
+      "successful_requests": 1,
+      "success_rate": 100.0,
+      "throughput_req_sec": 0.44,
+      "mean_latency_ms": 2169.25,
+      "median_latency_ms": 2169.25,
+      "min_latency_ms": 2169.25,
+      "max_latency_ms": 2169.25,
+      "p90_latency_ms": 2169.25,
+      "p95_latency_ms": 2169.25,
+      "p99_latency_ms": 2169.25,
+      "mean_adapter_materialization_ms": 21.59,
+      "mean_deser_ms": 21.59,
+      "mean_queue_wait_ms": 0.23,
+      "mean_prep_ms": 106.41,
+      "mean_inf_ms": 1915.57,
+      "mean_scheduler_total_ms": 2022.22,
+      "mean_handler_processing_ms": 2044.68,
+      "mean_processing_ms": 2044.68,
+      "mean_estimated_outside_handler_residual_ms": 124.57,
+      "mean_outside_handler_residual_ms": 124.57,
+      "mean_network_transit_ms": 124.57,
+      "data_sent_mb": 2.86,
+      "data_received_mb": 0.0,
+      "data_sent_bytes": 3002657,
+      "data_received_bytes": 1734,
+      "max_vus": 1
+    },
+    "status": "PASSED",
+    "reason": null
+  },
+  "monitors_ready_before_k6": {
+    "grpc_large_vu10_rep3_mon_ready.flag": true,
+    "grpc_large_vu10_rep3_cap_ready.flag": true
+  },
+  "post_execution_processes_terminated": true
+}

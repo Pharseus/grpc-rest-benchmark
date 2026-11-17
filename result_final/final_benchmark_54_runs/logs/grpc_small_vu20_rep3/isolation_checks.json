@@ -1,0 +1,66 @@
+{
+  "execution_id": "grpc_small_vu20_rep3",
+  "condition_id": "grpc_small_vu20",
+  "repetition": 3,
+  "sequence_index": 47,
+  "previous_processes_terminated": true,
+  "cooldown_configured_sec": 30,
+  "cooldown_actual_sec": 30.01,
+  "warmup": {
+    "start_time": "2026-11-13T12:13:08.934278+07:00",
+    "duration_sec": 1.18,
+    "return_code": 0,
+    "pre_health": {
+      "timestamp": "2026-11-13T12:13:08.913308+07:00",
+      "healthy": true,
+      "gateway_rest_healthy": true,
+      "ai_service_ready": true,
+      "gateway_grpc_listening": true,
+      "issues": []
+    },
+    "post_health": {
+      "timestamp": "2026-11-13T12:13:10.115202+07:00",
+      "healthy": true,
+      "gateway_rest_healthy": true,
+      "ai_service_ready": true,
+      "gateway_grpc_listening": true,
+      "issues": []
+    },
+    "warmup_stats": {
+      "total_requests": 1,
+      "successful_requests": 1,
+      "success_rate": 100.0,
+      "throughput_req_sec": 1.33,
+      "mean_latency_ms": 688.45,
+      "median_latency_ms": 688.45,
+      "min_latency_ms": 688.45,
+      "max_latency_ms": 688.45,
+      "p90_latency_ms": 688.45,
+      "p95_latency_ms": 688.45,
+      "p99_latency_ms": 688.45,
+      "mean_adapter_materialization_ms": 5.88,
+      "mean_deser_ms": 5.88,
+      "mean_queue_wait_ms": 0.13,
+      "mean_prep_ms": 31.48,
+      "mean_inf_ms": 636.99,
+      "mean_scheduler_total_ms": 668.61,
+      "mean_handler_processing_ms": 674.8,
+      "mean_processing_ms": 674.8,
+      "mean_estimated_outside_handler_residual_ms": 13.65,
+      "mean_outside_handler_residual_ms": 13.65,
+      "mean_network_transit_ms": 13.65,
+      "data_sent_mb": 0.95,
+      "data_received_mb": 0.0,
+      "data_sent_bytes": 1001139,
+      "data_received_bytes": 846,
+      "max_vus": null
+    },
+    "status": "PASSED",
+    "reason": null
+  },
+  "monitors_ready_before_k6": {
+    "grpc_small_vu20_rep3_mon_ready.flag": true,
+    "grpc_small_vu20_rep3_cap_ready.flag": true
+  },
+  "post_execution_processes_terminated": true
+}

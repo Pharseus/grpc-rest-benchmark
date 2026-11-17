@@ -1,0 +1,66 @@
+{
+  "execution_id": "grpc_small_vu5_rep1",
+  "condition_id": "grpc_small_vu5",
+  "repetition": 1,
+  "sequence_index": 18,
+  "previous_processes_terminated": true,
+  "cooldown_configured_sec": 30,
+  "cooldown_actual_sec": 30.02,
+  "warmup": {
+    "start_time": "2026-11-13T11:22:13.677705+07:00",
+    "duration_sec": 1.364,
+    "return_code": 0,
+    "pre_health": {
+      "timestamp": "2026-11-13T11:22:13.633993+07:00",
+      "healthy": true,
+      "gateway_rest_healthy": true,
+      "ai_service_ready": true,
+      "gateway_grpc_listening": true,
+      "issues": []
+    },
+    "post_health": {
+      "timestamp": "2026-11-13T11:22:15.054555+07:00",
+      "healthy": true,
+      "gateway_rest_healthy": true,
+      "ai_service_ready": true,
+      "gateway_grpc_listening": true,
+      "issues": []
+    },
+    "warmup_stats": {
+      "total_requests": 1,
+      "successful_requests": 1,
+      "success_rate": 100.0,
+      "throughput_req_sec": 1.13,
+      "mean_latency_ms": 825.92,
+      "median_latency_ms": 825.92,
+      "min_latency_ms": 825.92,
+      "max_latency_ms": 825.92,
+      "p90_latency_ms": 825.92,
+      "p95_latency_ms": 825.92,
+      "p99_latency_ms": 825.92,
+      "mean_adapter_materialization_ms": 6.03,
+      "mean_deser_ms": 6.03,
+      "mean_queue_wait_ms": 0.14,
+      "mean_prep_ms": 32.49,
+      "mean_inf_ms": 687.34,
+      "mean_scheduler_total_ms": 719.99,
+      "mean_handler_processing_ms": 726.69,
+      "mean_processing_ms": 726.69,
+      "mean_estimated_outside_handler_residual_ms": 99.23,
+      "mean_outside_handler_residual_ms": 99.23,
+      "mean_network_transit_ms": 99.23,
+      "data_sent_mb": 0.95,
+      "data_received_mb": 0.0,
+      "data_sent_bytes": 1001140,
+      "data_received_bytes": 859,
+      "max_vus": null
+    },
+    "status": "PASSED",
+    "reason": null
+  },
+  "monitors_ready_before_k6": {
+    "grpc_small_vu5_rep1_mon_ready.flag": true,
+    "grpc_small_vu5_rep1_cap_ready.flag": true
+  },
+  "post_execution_processes_terminated": true
+}

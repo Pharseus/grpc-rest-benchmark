@@ -1,0 +1,17 @@
+timestamp,run_id,measurement_source,container_id,container,cpu_percent,mem_usage_raw,mem_percent,net_io,block_io
+2026-11-13T04:33:33.244778+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.00,18.28MiB / 3.825GiB,0.47,1.69GB / 1.69GB,13.5MB / 0B
+2026-11-13T04:33:33.244778+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,0.31,830.6MiB / 3.825GiB,21.21,1.69GB / 2.48MB,673MB / 90.6MB
+2026-11-13T04:33:35.266402+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.73,18.56MiB / 3.825GiB,0.47,1.7GB / 1.7GB,13.5MB / 0B
+2026-11-13T04:33:35.266402+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,186.98,855.4MiB / 3.825GiB,21.84,1.7GB / 2.49MB,673MB / 90.6MB
+2026-11-13T04:33:37.289784+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.30,18.79MiB / 3.825GiB,0.48,1.7GB / 1.7GB,13.5MB / 0B
+2026-11-13T04:33:37.289784+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,188.46,904.3MiB / 3.825GiB,23.09,1.7GB / 2.5MB,673MB / 90.6MB
+2026-11-13T04:33:39.290952+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.60,19.01MiB / 3.825GiB,0.49,1.7GB / 1.71GB,13.5MB / 0B
+2026-11-13T04:33:39.290952+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,187.22,855.3MiB / 3.825GiB,21.84,1.7GB / 2.51MB,673MB / 90.6MB
+2026-11-13T04:33:41.303556+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.44,18.91MiB / 3.825GiB,0.48,1.7GB / 1.71GB,13.5MB / 0B
+2026-11-13T04:33:41.303556+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,200.18,831MiB / 3.825GiB,21.22,1.7GB / 2.51MB,673MB / 90.6MB
+2026-11-13T04:33:43.314956+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.03,18.76MiB / 3.825GiB,0.48,1.7GB / 1.71GB,13.5MB / 0B
+2026-11-13T04:33:43.314956+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,186.70,830.9MiB / 3.825GiB,21.21,1.7GB / 2.52MB,673MB / 90.6MB
+2026-11-13T04:33:45.329529+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.04,18.76MiB / 3.825GiB,0.48,1.7GB / 1.71GB,13.5MB / 0B
+2026-11-13T04:33:45.329529+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,189.34,904.8MiB / 3.825GiB,23.10,1.7GB / 2.52MB,673MB / 90.6MB
+2026-11-13T04:33:47.345292+00:00,rest_small_vu5_rep2,docker_stats,74b333b1c468,gateway,0.00,18.76MiB / 3.825GiB,0.48,1.7GB / 1.71GB,13.5MB / 0B
+2026-11-13T04:33:47.345292+00:00,rest_small_vu5_rep2,docker_stats,0d250de131ea,ai-service,0.35,830.9MiB / 3.825GiB,21.21,1.7GB / 2.52MB,673MB / 90.6MB
