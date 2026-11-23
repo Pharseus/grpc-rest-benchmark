@@ -1,0 +1,23 @@
+{
+  "run_id": "grpc_small_vu20_rep3",
+  "interface": "br-2fb2597a7ff5",
+  "capture_filter": "tcp port 50050 or tcp port 50051",
+  "start_time": "2026-11-13T12:13:10.995390+07:00",
+  "end_time": "2026-11-13T12:14:04.205999+07:00",
+  "capture_exit_code": 0,
+  "pcap_path": "D:\\a_kuliah\\SEMESTER 7\\project\\results\\runs\\final_benchmark_54_runs\\network\\grpc_small_vu20_rep3_network.pcap",
+  "pcap_exists": true,
+  "pcap_size_bytes": 86003732,
+  "duration_seconds": 50.2,
+  "total_frames": 5465,
+  "total_bytes": 85818608,
+  "total_mb": 81.843,
+  "total_mb_unit": "MiB (1024^2 bytes)",
+  "total_mb_decimal": 85.8186,
+  "total_mb_decimal_unit": "MB (10^6 bytes)",
+  "throughput_bytes_per_sec": 1709534.02,
+  "frames_per_sec": 108.86,
+  "tshark_parse_returncode": 0,
+  "capture_status": "VALID",
+  "failure_reason": null
+}

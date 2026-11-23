@@ -1,0 +1,23 @@
+{
+  "run_id": "rest_large_vu10_rep2",
+  "interface": "br-2fb2597a7ff5",
+  "capture_filter": "tcp port 8000 or tcp port 8001",
+  "start_time": "2026-11-13T11:47:37.802703+07:00",
+  "end_time": "2026-11-13T11:49:00.104186+07:00",
+  "capture_exit_code": 0,
+  "pcap_path": "D:\\a_kuliah\\SEMESTER 7\\project\\results\\runs\\final_benchmark_54_runs\\network\\rest_large_vu10_rep2_network.pcap",
+  "pcap_exists": true,
+  "pcap_size_bytes": 59186312,
+  "duration_seconds": 79.3,
+  "total_frames": 4409,
+  "total_bytes": 59036024,
+  "total_mb": 56.3011,
+  "total_mb_unit": "MiB (1024^2 bytes)",
+  "total_mb_decimal": 59.036,
+  "total_mb_decimal_unit": "MB (10^6 bytes)",
+  "throughput_bytes_per_sec": 744464.36,
+  "frames_per_sec": 55.6,
+  "tshark_parse_returncode": 0,
+  "capture_status": "VALID",
+  "failure_reason": null
+}

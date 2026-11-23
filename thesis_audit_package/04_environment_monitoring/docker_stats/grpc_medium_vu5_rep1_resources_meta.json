@@ -1,0 +1,32 @@
+{
+  "run_id": "grpc_medium_vu5_rep1",
+  "output_csv": "D:\\a_kuliah\\SEMESTER 7\\project\\results\\runs\\final_benchmark_54_runs\\resources\\grpc_medium_vu5_rep1_resources.csv",
+  "measurement_source": "docker_stats",
+  "metric_type": "sampled_peak",
+  "sampling_semantics": "Sampled Peak utilization across discrete polling intervals, not continuous absolute peak.",
+  "status": "VALID",
+  "readiness_achieved": true,
+  "containers_requested": [
+    "gateway",
+    "ai-service"
+  ],
+  "valid_containers": [
+    "ai-service",
+    "gateway"
+  ],
+  "samples_per_container": {
+    "gateway": 16,
+    "ai-service": 16
+  },
+  "valid_samples_per_container": {
+    "gateway": 16,
+    "ai-service": 16
+  },
+  "sampling_ticks": 16,
+  "total_rows": 32,
+  "sampling_interval_sec": 1.0,
+  "start_time": "2026-11-13T11:09:06.815269+07:00",
+  "end_time": "2026-11-13T11:09:39.364769+07:00",
+  "duration_sec": 32.549,
+  "granularity_warning": null
+}

@@ -1,0 +1,56 @@
+services:
+  ai-service:
+    build:
+      context: ./ai-service
+      dockerfile: Dockerfile
+    container_name: ai-service
+    ports:
+      - "${AI_REST_PORT:-8001}:8001"
+      - "${AI_GRPC_PORT:-50051}:50051"
+    environment:
+      - AI_REST_PORT=8001
+      - AI_GRPC_PORT=50051
+      - AI_MODEL=${AI_MODEL:-microsoft/resnet-50}
+      - AI_BATCH_SIZE=${AI_BATCH_SIZE:-16}
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+      - DEVICE=cpu
+    volumes:
+      - model-cache:/root/.cache/huggingface
+    networks:
+      - ai-network
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "curl -f http://localhost:8001/ready || exit 1"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+      start_period: 180s
+
+  gateway:
+    build:
+      context: ./gateway
+      dockerfile: Dockerfile
+    container_name: gateway
+    ports:
+      - "${GATEWAY_REST_PORT:-8000}:8000"
+      - "${GATEWAY_GRPC_PORT:-50050}:50050"
+    environment:
+      - GATEWAY_REST_PORT=8000
+      - GATEWAY_GRPC_PORT=50050
+      - AI_REST_ADDR=http://ai-service:8001
+      - AI_GRPC_ADDR=ai-service:50051
+      - LOG_LEVEL=${LOG_LEVEL:-INFO}
+    networks:
+      - ai-network
+    depends_on:
+      ai-service:
+        condition: service_healthy
+    restart: unless-stopped
+
+networks:
+  ai-network:
+    driver: bridge
+
+volumes:
+  model-cache:
+    name: ai_model_cache

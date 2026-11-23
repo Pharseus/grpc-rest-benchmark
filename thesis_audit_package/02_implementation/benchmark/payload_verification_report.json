@@ -1,0 +1,399 @@
+{
+  "boundary": "------k6BenchmarkMultipartBoundary",
+  "protocol_equivalence_verified": true,
+  "payloads": {
+    "small": {
+      "manifest": "small",
+      "manifest_csv": "experiment/manifests/small.csv",
+      "manifest_sha256": "f0188983a3502d62d54bb9854183a994d5fbdfb5c4753445441a17b184c8ddf6",
+      "image_count": 8,
+      "raw_image_bytes_total": 1000000,
+      "raw_image_mb_decimal": 1.0,
+      "raw_image_mib_binary": 0.953674,
+      "rest_multipart_body_bytes": 1001191,
+      "rest_multipart_framing_overhead_bytes": 1191,
+      "rest_multipart_sha256": "eff612fa6f525b380abe53613569c0cf810f39f22e72f0e7af513559f94d6987",
+      "grpc_protobuf_wire_bytes": 1000199,
+      "grpc_http2_lpm_wire_bytes": 1000204,
+      "grpc_protobuf_framing_overhead_bytes": 204,
+      "grpc_payload_json_sha256": "f94012f4a1b8d2964cd5d2f20898ea9f1df3615aa5fc16688e932b4937cd700c",
+      "protocol_payload_equivalence": true,
+      "images": [
+        {
+          "index": 0,
+          "path": "Vehicles/Auto Rickshaws/Auto Rickshaw (543).png",
+          "filename": "Auto Rickshaw (543).png",
+          "category": "Auto Rickshaws",
+          "size_bytes": 344820,
+          "sha256": "79598cd2ff0cc17347ec6e1f1a4cb05a8912177e817d4f8a9f8c706f462054e1"
+        },
+        {
+          "index": 1,
+          "path": "Vehicles/Bikes/Bike (227).jpg",
+          "filename": "Bike (227).jpg",
+          "category": "Bikes",
+          "size_bytes": 9393,
+          "sha256": "d5a2e11e66f803b44f342be4ad4d06d8b36fda918d58997b958cf7994aba6e21"
+        },
+        {
+          "index": 2,
+          "path": "Vehicles/Cars/Car (334).jpg",
+          "filename": "Car (334).jpg",
+          "category": "Cars",
+          "size_bytes": 4389,
+          "sha256": "a3b04d89ed0d345ccb42497b6f7c8dd6a7f7d6c9a612bc76f69b8e67961fac16"
+        },
+        {
+          "index": 3,
+          "path": "Vehicles/Cars/Car (605).jpg",
+          "filename": "Car (605).jpg",
+          "category": "Cars",
+          "size_bytes": 2179,
+          "sha256": "28a594075404bbeef2ef6b84dffe7a31fc233eaab9fd45634447cc072af6a4c4"
+        },
+        {
+          "index": 4,
+          "path": "Vehicles/Motorcycles/Motorcycle (704).jpg",
+          "filename": "Motorcycle (704).jpg",
+          "category": "Motorcycles",
+          "size_bytes": 10449,
+          "sha256": "0efbc2547a32838f8fd0e9fbc50c63021eab14eeb9b032fb5bfeec46a6085d01"
+        },
+        {
+          "index": 5,
+          "path": "Vehicles/Planes/Plane (764).jpg",
+          "filename": "Plane (764).jpg",
+          "category": "Planes",
+          "size_bytes": 174786,
+          "sha256": "9660c99c862ccc4ab633de48de7518b0364e2ce323727e26b4e1f990638e7151"
+        },
+        {
+          "index": 6,
+          "path": "Vehicles/Ships/Ship (212).jpg",
+          "filename": "Ship (212).jpg",
+          "category": "Ships",
+          "size_bytes": 401207,
+          "sha256": "c431623b6c8c7ed71328b852d77fd2f9923b735a2d0e0e7f4837240ab75f3364"
+        },
+        {
+          "index": 7,
+          "path": "Vehicles/Trains/Train (222).png",
+          "filename": "Train (222).png",
+          "category": "Trains",
+          "size_bytes": 52777,
+          "sha256": "f9e1f5f61ff2a1751357d3bb0a9d49cc0e7d1382f056cead42f22250942bb126"
+        }
+      ]
+    },
+    "medium": {
+      "manifest": "medium",
+      "manifest_csv": "experiment/manifests/medium.csv",
+      "manifest_sha256": "4c641393caaaf9a98257603931b9517c2d0a5fcbe58a9b8559b7a28ca72b6998",
+      "image_count": 14,
+      "raw_image_bytes_total": 2000000,
+      "raw_image_mb_decimal": 2.0,
+      "raw_image_mib_binary": 1.907349,
+      "rest_multipart_body_bytes": 2002061,
+      "rest_multipart_framing_overhead_bytes": 2061,
+      "rest_multipart_sha256": "f928e21adaa8e60b95a9c70845d7e6ec21775f70f049afbe8a8c1a0048112da9",
+      "grpc_protobuf_wire_bytes": 2000355,
+      "grpc_http2_lpm_wire_bytes": 2000360,
+      "grpc_protobuf_framing_overhead_bytes": 360,
+      "grpc_payload_json_sha256": "c85d974efa45fdb743693b601c50bfeeacc9ad1acc95dc429641ca205cca35d0",
+      "protocol_payload_equivalence": true,
+      "images": [
+        {
+          "index": 0,
+          "path": "Vehicles/Auto Rickshaws/Auto Rickshaw (127).jpg",
+          "filename": "Auto Rickshaw (127).jpg",
+          "category": "Auto Rickshaws",
+          "size_bytes": 9398,
+          "sha256": "3e1d5c217fbc0acb154020edf12e03a0eb0a6a8b8740c9a6744dca0c5cf4a55a"
+        },
+        {
+          "index": 1,
+          "path": "Vehicles/Auto Rickshaws/Auto Rickshaw (154).jpg",
+          "filename": "Auto Rickshaw (154).jpg",
+          "category": "Auto Rickshaws",
+          "size_bytes": 183119,
+          "sha256": "9ca5a709185005420a7d90322c15e686ea56f66dd80f35e817c8e3b1a0bb2108"
+        },
+        {
+          "index": 2,
+          "path": "Vehicles/Bikes/Bike (424).jpg",
+          "filename": "Bike (424).jpg",
+          "category": "Bikes",
+          "size_bytes": 7967,
+          "sha256": "802dad8e73ce556838078fab3ac549e6d76857ced41d5c0eee7dac84806e2910"
+        },
+        {
+          "index": 3,
+          "path": "Vehicles/Bikes/Bike (554).jpg",
+          "filename": "Bike (554).jpg",
+          "category": "Bikes",
+          "size_bytes": 7446,
+          "sha256": "1266c5755ec68c9ffb6068bc99b48c8953045e13498e48b73251bc5c02ae4abc"
+        },
+        {
+          "index": 4,
+          "path": "Vehicles/Bikes/Bike (695).jpg",
+          "filename": "Bike (695).jpg",
+          "category": "Bikes",
+          "size_bytes": 9547,
+          "sha256": "5981bade04d960537f312bdded6f151eb755435876d4a5a94fc8a517e6c89143"
+        },
+        {
+          "index": 5,
+          "path": "Vehicles/Cars/Car (600).jpg",
+          "filename": "Car (600).jpg",
+          "category": "Cars",
+          "size_bytes": 9915,
+          "sha256": "00289ff7c6f68282cb27295ec1b3eafddea570c1d7c516d55d8ac07780deed5f"
+        },
+        {
+          "index": 6,
+          "path": "Vehicles/Motorcycles/Motorcycle (444).jpg",
+          "filename": "Motorcycle (444).jpg",
+          "category": "Motorcycles",
+          "size_bytes": 5303,
+          "sha256": "c083ae57710fd820e2f8182985234cbf87ec23c73787dbdb88d16d031820809e"
+        },
+        {
+          "index": 7,
+          "path": "Vehicles/Motorcycles/Motorcycle (699).jpg",
+          "filename": "Motorcycle (699).jpg",
+          "category": "Motorcycles",
+          "size_bytes": 7409,
+          "sha256": "7dbcdbc6dd45a063172831bc22d5f1b67a7095efa112ebdb333dac0421dde4cf"
+        },
+        {
+          "index": 8,
+          "path": "Vehicles/Planes/Plane (146).jpg",
+          "filename": "Plane (146).jpg",
+          "category": "Planes",
+          "size_bytes": 151759,
+          "sha256": "53ca3ea9b39fa6b476a8ebff745628e0f5239f17006869bf9eab791e80230452"
+        },
+        {
+          "index": 9,
+          "path": "Vehicles/Planes/Plane (665).jpg",
+          "filename": "Plane (665).jpg",
+          "category": "Planes",
+          "size_bytes": 568107,
+          "sha256": "97f9973aec1b1cd925ecda7d6b76ccaefd2add5afd752aa8352617cfd3559ff8"
+        },
+        {
+          "index": 10,
+          "path": "Vehicles/Ships/Ship (525).jpg",
+          "filename": "Ship (525).jpg",
+          "category": "Ships",
+          "size_bytes": 119286,
+          "sha256": "ba52b9e3b6c3e4c1471ea20b38bb53174cc33615066fdf2d6a003eec21c547fb"
+        },
+        {
+          "index": 11,
+          "path": "Vehicles/Ships/Ship (619).jpg",
+          "filename": "Ship (619).jpg",
+          "category": "Ships",
+          "size_bytes": 396942,
+          "sha256": "f8212804eba2c52f0e7c16b15ca23c55568931620273409c1c0e12ac911feeb2"
+        },
+        {
+          "index": 12,
+          "path": "Vehicles/Trains/Train (110).jpg",
+          "filename": "Train (110).jpg",
+          "category": "Trains",
+          "size_bytes": 28102,
+          "sha256": "0185a279daa90de5d24f2e29324d153ba286aeb7e0ed517a22166cea6fadb099"
+        },
+        {
+          "index": 13,
+          "path": "Vehicles/Trains/Train (717).jpg",
+          "filename": "Train (717).jpg",
+          "category": "Trains",
+          "size_bytes": 495700,
+          "sha256": "fd6f4861e64bf7d479fa01e79cad167d364fff88e650a24ad16de305f12f2171"
+        }
+      ]
+    },
+    "large": {
+      "manifest": "large",
+      "manifest_csv": "experiment/manifests/large.csv",
+      "manifest_sha256": "1c79caba355afb2110f43ecc0318682d3b212c2ddc4e879a23a181233ab583fa",
+      "image_count": 20,
+      "raw_image_bytes_total": 3000000,
+      "raw_image_mb_decimal": 3.0,
+      "raw_image_mib_binary": 2.861023,
+      "rest_multipart_body_bytes": 3002917,
+      "rest_multipart_framing_overhead_bytes": 2917,
+      "rest_multipart_sha256": "5c892124e37c100b579e6c48fa01ae18a587f5cbba844039d5a06f5e8ebbb539",
+      "grpc_protobuf_wire_bytes": 3000499,
+      "grpc_http2_lpm_wire_bytes": 3000504,
+      "grpc_protobuf_framing_overhead_bytes": 504,
+      "grpc_payload_json_sha256": "f66d663a43e46ddae84481e66be7676c4f974199cb95d6318f50135ae9169a3e",
+      "protocol_payload_equivalence": true,
+      "images": [
+        {
+          "index": 0,
+          "path": "Vehicles/Auto Rickshaws/Auto Rickshaw (292).png",
+          "filename": "Auto Rickshaw (292).png",
+          "category": "Auto Rickshaws",
+          "size_bytes": 26696,
+          "sha256": "473a6f64f0e1042cb48f596422c64b3f326d838720570335b21563658dfd646a"
+        },
+        {
+          "index": 1,
+          "path": "Vehicles/Auto Rickshaws/Auto Rickshaw (356).jpg",
+          "filename": "Auto Rickshaw (356).jpg",
+          "category": "Auto Rickshaws",
+          "size_bytes": 4544,
+          "sha256": "9522001a849578d352281e81dd21b6910ca30fd754a588f78f08650470dff352"
+        },
+        {
+          "index": 2,
+          "path": "Vehicles/Auto Rickshaws/Auto Rickshaw (669).jpg",
+          "filename": "Auto Rickshaw (669).jpg",
+          "category": "Auto Rickshaws",
+          "size_bytes": 2854,
+          "sha256": "24525f0c36c2f0c72c0a35a16ec863d60de1e35d5e6083017dbc99a50d24f4c0"
+        },
+        {
+          "index": 3,
+          "path": "Vehicles/Bikes/Bike (269).jpg",
+          "filename": "Bike (269).jpg",
+          "category": "Bikes",
+          "size_bytes": 10351,
+          "sha256": "1d8cb5f198f1179e74b918719baac50c7a36926971e3fe8a20fb68fa3adfff8c"
+        },
+        {
+          "index": 4,
+          "path": "Vehicles/Bikes/Bike (46).jpg",
+          "filename": "Bike (46).jpg",
+          "category": "Bikes",
+          "size_bytes": 10268,
+          "sha256": "cb1d367e7a32f496343e63f69ade9290a893449292391acfe3d4dce93fe8ca47"
+        },
+        {
+          "index": 5,
+          "path": "Vehicles/Bikes/Bike (540).jpg",
+          "filename": "Bike (540).jpg",
+          "category": "Bikes",
+          "size_bytes": 12348,
+          "sha256": "172a0d25bead7ca4c62b6bdbdf5acb87bee78997e751705287b503467048e0f9"
+        },
+        {
+          "index": 6,
+          "path": "Vehicles/Cars/Car (271).jpg",
+          "filename": "Car (271).jpg",
+          "category": "Cars",
+          "size_bytes": 9684,
+          "sha256": "0cbcd4f3eca777a55024ccce94b749d6f000b691e7a181371bdadbfbf215a4ac"
+        },
+        {
+          "index": 7,
+          "path": "Vehicles/Cars/Car (594).jpg",
+          "filename": "Car (594).jpg",
+          "category": "Cars",
+          "size_bytes": 4930,
+          "sha256": "610b015e6387d239e33e840a5855726e7bf5a90ef81a96cac2a4e530b6eec420"
+        },
+        {
+          "index": 8,
+          "path": "Vehicles/Cars/Car (9).jpg",
+          "filename": "Car (9).jpg",
+          "category": "Cars",
+          "size_bytes": 7475,
+          "sha256": "7770a58acaa5096feab1e4a80a275f229b9477990394aebad35d6d8da916bc70"
+        },
+        {
+          "index": 9,
+          "path": "Vehicles/Motorcycles/Motorcycle (317).jpg",
+          "filename": "Motorcycle (317).jpg",
+          "category": "Motorcycles",
+          "size_bytes": 42342,
+          "sha256": "b6e4a6f575dd956f9272f1ebbaec8b4c4fa1acdf52b463c12dbee9196f1c81d4"
+        },
+        {
+          "index": 10,
+          "path": "Vehicles/Motorcycles/Motorcycle (51).jpg",
+          "filename": "Motorcycle (51).jpg",
+          "category": "Motorcycles",
+          "size_bytes": 9026,
+          "sha256": "bbeff95cb9c3a38d237622259ec05af44d9ce18b674ee6668a98efd7c68a37fd"
+        },
+        {
+          "index": 11,
+          "path": "Vehicles/Planes/Plane (186).JPG",
+          "filename": "Plane (186).JPG",
+          "category": "Planes",
+          "size_bytes": 23239,
+          "sha256": "33a2ec07abfacae0d6d3ea89e61ab629fb7539a941d4850fff9da00bc56e533a"
+        },
+        {
+          "index": 12,
+          "path": "Vehicles/Planes/Plane (217).jpg",
+          "filename": "Plane (217).jpg",
+          "category": "Planes",
+          "size_bytes": 126750,
+          "sha256": "d31658f8f410917f754f57e27c572f53332c0f15df2880388d9b6c63cab785f3"
+        },
+        {
+          "index": 13,
+          "path": "Vehicles/Planes/Plane (396).png",
+          "filename": "Plane (396).png",
+          "category": "Planes",
+          "size_bytes": 283616,
+          "sha256": "f37df16b399fc299fa1c469b9d47164ecd9d71c96354ea27d4ab0928b2462b74"
+        },
+        {
+          "index": 14,
+          "path": "Vehicles/Ships/Ship (225).jpg",
+          "filename": "Ship (225).jpg",
+          "category": "Ships",
+          "size_bytes": 1535438,
+          "sha256": "470c8c16159c1f40eb5c3928377b20bf2a3fea2079f71398c923e9a7a3298f40"
+        },
+        {
+          "index": 15,
+          "path": "Vehicles/Ships/Ship (319).jpg",
+          "filename": "Ship (319).jpg",
+          "category": "Ships",
+          "size_bytes": 329009,
+          "sha256": "547e1a8034ec38d55b8218d7d10c4e2ac114cf0579ba2f3785cdb7e2d8853071"
+        },
+        {
+          "index": 16,
+          "path": "Vehicles/Ships/Ship (575).jpg",
+          "filename": "Ship (575).jpg",
+          "category": "Ships",
+          "size_bytes": 346662,
+          "sha256": "326b77ed75dce1c39c2524bd4f9e0410bb5a56eb7b3d91497f7126fefc2eb5d0"
+        },
+        {
+          "index": 17,
+          "path": "Vehicles/Trains/Train (111).jpg",
+          "filename": "Train (111).jpg",
+          "category": "Trains",
+          "size_bytes": 57473,
+          "sha256": "31c70a0342e259d178c957dbf3cecad9f37c7e5d79bba6364d0b9852e7c91e1e"
+        },
+        {
+          "index": 18,
+          "path": "Vehicles/Trains/Train (31).png",
+          "filename": "Train (31).png",
+          "category": "Trains",
+          "size_bytes": 87570,
+          "sha256": "e34951c8ce53d31f657c4b8c6725a007c5344c68ed9f939bec539ed89bc5791b"
+        },
+        {
+          "index": 19,
+          "path": "Vehicles/Trains/Train (340).png",
+          "filename": "Train (340).png",
+          "category": "Trains",
+          "size_bytes": 69725,
+          "sha256": "8585c05327b50a8baa79605390308821ab4a5ed58a80187fda00d59e843e3582"
+        }
+      ]
+    }
+  }
+}

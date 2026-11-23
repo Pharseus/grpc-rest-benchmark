@@ -1,0 +1,144 @@
+{
+    "root_group": {
+        "groups": {},
+        "checks": {
+                "status is OK": {
+                    "passes": 15,
+                    "fails": 0,
+                    "name": "status is OK",
+                    "path": "::status is OK",
+                    "id": "d83a99fb6db0de09e9f0d32dd8d2e9d5"
+                },
+                "all images received": {
+                    "fails": 0,
+                    "name": "all images received",
+                    "path": "::all images received",
+                    "id": "e3ef6e103386b8a2aaa5df8c5853b15e",
+                    "passes": 15
+                }
+            },
+        "name": "",
+        "path": "",
+        "id": "d41d8cd98f00b204e9800998ecf8427e"
+    },
+    "metrics": {
+        "server_inference_ms": {
+            "p(95)": 879.7819999999999,
+            "p(99)": 907.3004,
+            "avg": 752.6133333333332,
+            "min": 673.81,
+            "med": 736.89,
+            "max": 914.18,
+            "p(90)": 841.0759999999999
+        },
+        "vus_max": {
+            "value": 5,
+            "min": 5,
+            "max": 5
+        },
+        "vus": {
+            "value": 1,
+            "min": 1,
+            "max": 5
+        },
+        "checks": {
+            "passes": 30,
+            "fails": 0,
+            "thresholds": {
+                "rate==1.0": false
+            },
+            "value": 1
+        },
+        "grpc_req_duration": {
+            "p(90)": 4202.8224,
+            "p(95)": 4217.57214,
+            "p(99)": 4244.794748,
+            "avg": 3467.2775266666663,
+            "min": 809.4781,
+            "med": 3898.7814,
+            "max": 4251.6004,
+            "thresholds": {
+                "p(95)<180000": false
+            }
+        },
+        "server_total_ms": {
+            "avg": 3427.9700000000003,
+            "min": 775.39,
+            "med": 3857.55,
+            "max": 4189.02,
+            "p(90)": 4178.104,
+            "p(95)": 4182.034,
+            "p(99)": 4187.6228
+        },
+        "server_preprocessing_ms": {
+            "avg": 45.139333333333326,
+            "min": 32.07,
+            "med": 42.5,
+            "max": 64.95,
+            "p(90)": 60.769999999999996,
+            "p(95)": 63.326,
+            "p(99)": 64.6252
+        },
+        "server_adapter_materialization_ms": {
+            "p(95)": 3.5629999999999984,
+            "p(99)": 4.464599999999999,
+            "avg": 1.3786666666666665,
+            "min": 0.26,
+            "med": 0.84,
+            "max": 4.69,
+            "p(90)": 2.84
+        },
+        "server_queue_wait_ms": {
+            "med": 3072.68,
+            "max": 3422.62,
+            "p(90)": 3351.034,
+            "p(95)": 3373.235,
+            "p(99)": 3412.743,
+            "avg": 2630.200666666666,
+            "min": 1.51
+        },
+        "data_sent": {
+            "count": 15014617,
+            "rate": 1241514.6017789743
+        },
+        "data_received": {
+            "count": 10142,
+            "rate": 838.6122064413868
+        },
+        "iterations": {
+            "count": 15,
+            "rate": 1.240305964959653
+        },
+        "server_deserialization_ms": {
+            "p(99)": 4.464599999999999,
+            "avg": 1.3786666666666665,
+            "min": 0.26,
+            "med": 0.84,
+            "max": 4.69,
+            "p(90)": 2.84,
+            "p(95)": 3.5629999999999984
+        },
+        "server_handler_processing_ms": {
+            "min": 780.69,
+            "med": 3859.15,
+            "max": 4191.84,
+            "p(90)": 4179.864,
+            "p(95)": 4183.538,
+            "p(99)": 4190.1796,
+            "avg": 3429.8920000000003
+        },
+        "iteration_duration": {
+            "avg": 3511.945846666667,
+            "min": 882.2542,
+            "med": 3923.0127,
+            "max": 4281.2987,
+            "p(90)": 4228.70584,
+            "p(95)": 4245.64819,
+            "p(99)": 4274.168598
+        },
+        "successful_requests": {
+            "count": 15,
+            "rate": 1.240305964959653
+        }
+    }
+}
